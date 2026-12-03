@@ -61,10 +61,6 @@ void Class_SubRpico::web_FileUpload2Chip(AsyncWebServerRequest *request) {
 	if (request->args() == 0) {
 		return request->send(500, "text/plain", "BAD ARGS");
 	}
-	if (rpicoProg.isFlashBusy() || _progRunning) {
-		DEBUGLOGRPICO("flash: BUSY\r\n");
-		return request->send(423, "text/plain", "busy");
-	}
 
 	String path = "";
 	for (uint8_t i = 0; i < request->args(); i++) {
@@ -79,61 +75,74 @@ void Class_SubRpico::web_FileUpload2Chip(AsyncWebServerRequest *request) {
 	if (!path.startsWith("/")) {
 		path = "/" + path;
 	}
-	if (!_fs->exists(path)) {
-		return request->send(404, "text/plain", "FileNotFound");
-	}
-	if (!binFileIsFormat(path)) {
-		return request->send(415, "text/plain", "Only .bin/.binary supported");
+
+	progerr_t ret = startFlashByFilename(path);
+	if (ret == ERROR_OK) {
+		request->send(200, "text/plain", "ok");
+		DEBUGLOGRPICO("flash: started for %s\r\n", path.c_str());
+		return;
 	}
 
-	_flashPath = path;
-	_flashNtpStr = NTP.getTimeDateString();
+	String msg = _flashErrorText.length() > 0 ? _flashErrorText : String("flash failed");
+	if (ret == ERR_BUSY) {
+		request->send(423, "text/plain", "busy");
+	} else if (ret == ERR_NOFILE) {
+		request->send(404, "text/plain", "FileNotFound");
+	} else if (ret == ERR_INCORRECTFILE) {
+		request->send(415, "text/plain", msg);
+	} else if (ret == ERR_CHIP_OFFLINE || ret == ERR_CHIP_MISMATCH || ret == ERR_CHIP_NOT_IN_CFG) {
+		request->send(423, "text/plain", msg);
+	} else {
+		request->send(500, "text/plain", msg);
+	}
+}
+
+progerr_t Class_SubRpico::flashByPath(const String &path) {
+	if (!binFileIsFormat(path)) {
+		_flashErrorText = "Only .bin/.binary supported";
+		return ERR_INCORRECTFILE;
+	}
 
 	uint32_t idcode = rp2040_read_dpidr();
 	if (idcode == 0) {
-		String err = "RP2040 not detected (SWD offline)";
-		DEBUGLOGRPICO("flash: %s\r\n", err.c_str());
-		filelist_SetProgStatus(_flashPath, _flashNtpStr, "error", err);
-		return request->send(423, "text/plain", err);
+		_flashErrorText = "RP2040 not detected (SWD offline)";
+		DEBUGLOGRPICO("flashByPath: %s\r\n", _flashErrorText.c_str());
+		filelist_SetProgStatus(_flashPath, _flashNtpStr, "error", _flashErrorText);
+		return ERR_CHIP_OFFLINE;
 	}
 	if (idcode != RP2040_DPIDR) {
 		char idStr[12];
 		snprintf(idStr, sizeof(idStr), "0x%08x", idcode);
-		String err = "Unexpected chip DPIDR " + String(idStr) + " (expected RP2040)";
-		DEBUGLOGRPICO("flash: %s\r\n", err.c_str());
-		filelist_SetProgStatus(_flashPath, _flashNtpStr, "error", err);
-		return request->send(423, "text/plain", err);
+		_flashErrorText = "Unexpected chip DPIDR " + String(idStr) + " (expected RP2040)";
+		DEBUGLOGRPICO("flashByPath: %s\r\n", _flashErrorText.c_str());
+		filelist_SetProgStatus(_flashPath, _flashNtpStr, "error", _flashErrorText);
+		return ERR_CHIP_MISMATCH;
 	}
 
 	RpChipConfig_t chip;
 	if (!chipCfg_FindById(idcode, chip)) {
-		String err = "Chip not found in " + String(RPICO_CFG_JSON);
-		filelist_SetProgStatus(_flashPath, _flashNtpStr, "error", err);
-		return request->send(423, "text/plain", err);
+		_flashErrorText = "Chip not found in " + String(RPICO_CFG_JSON);
+		filelist_SetProgStatus(_flashPath, _flashNtpStr, "error", _flashErrorText);
+		return ERR_CHIP_NOT_IN_CFG;
 	}
 
 	String expectedChipName = CfgFile_Prog.chip_name;
 	if (expectedChipName.length() > 0 && chip.name != expectedChipName) {
-		String err = "Chip mismatch: expected '" + expectedChipName + "', detected '" + chip.name + "'";
-		DEBUGLOGRPICO("flash: %s\r\n", err.c_str());
-		filelist_SetProgStatus(_flashPath, _flashNtpStr, "error", err);
-		return request->send(423, "text/plain", err);
+		_flashErrorText = "Chip mismatch: expected '" + expectedChipName + "', detected '" + chip.name + "'";
+		DEBUGLOGRPICO("flashByPath: %s\r\n", _flashErrorText.c_str());
+		filelist_SetProgStatus(_flashPath, _flashNtpStr, "error", _flashErrorText);
+		return ERR_CHIP_MISMATCH;
 	}
 
-	if (!rpicoProg.startFlash(chip.flash_start, path, chip.flash_size,
+	if (!rpicoProg.startFlash(chip.flash_start, _flashPath, chip.flash_size,
 	                          chip.sector_size, chip.page_size)) {
-		DEBUGLOGRPICO("flash: startFlash failed\r\n");
-		return request->send(500, "text/plain", "startFlash failed");
+		_flashErrorText = "startFlash failed";
+		DEBUGLOGRPICO("flashByPath: startFlash failed\r\n");
+		return ERR_FLASH;
 	}
-
-	_progRunning = true;
-	_progResult = -1;
-	_progStartTime = millis();
 
 	rpicoProg.beginFlashStep();
-
-	request->send(200, "text/plain", "ok");
-	DEBUGLOGRPICO("flash: started for %s (%s)\r\n", path.c_str(), chip.name.c_str());
+	return ERROR_OK;
 }
 
 void Class_SubRpico::registerCustomRoutes() {

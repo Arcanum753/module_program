@@ -414,6 +414,88 @@ String Class_ProgBase::file_ComputeMD5(const String &path) {
 #endif
 }
 
+// ============================================================
+// Программный API для module_progclient
+// ============================================================
+
+progerr_t Class_ProgBase::registerDownloadedFile(const String &filename, const String &md5) {
+	if (!_fs) {
+		return ERR_OPENFILE;
+	}
+	String normalizedName = filename;
+	if (!normalizedName.startsWith("/")) {
+		normalizedName = "/" + normalizedName;
+	}
+	if (!_fs->exists(normalizedName)) {
+		DEBUGLOGPROG("registerDownloadedFile: file not found %s\r\n", normalizedName.c_str());
+		return ERR_NOFILE;
+	}
+
+	String dateStr = NTP.getTimeDateString();
+	if (dateStr.length() == 0) {
+		dateStr = "unknown";
+	}
+	if (!filelist_AddEntry(normalizedName, dateStr, md5)) {
+		DEBUGLOGPROG("registerDownloadedFile: filelist_AddEntry failed for %s\r\n", normalizedName.c_str());
+		return ERR_OPENFILE;
+	}
+	DEBUGLOGPROG("registerDownloadedFile: %s md5=%s date=%s\r\n",
+		normalizedName.c_str(), md5.c_str(), dateStr.c_str());
+	return ERROR_OK;
+}
+
+progerr_t Class_ProgBase::startFlashByFilename(const String &filename) {
+	if (!_fs) {
+		return ERR_OPENFILE;
+	}
+	if (_progRunning || isFlashBusy()) {
+		return ERR_BUSY;
+	}
+
+	String path = filename;
+	if (path.length() == 0) {
+		return ERR_NOFILE;
+	}
+	if (!path.startsWith("/")) {
+		path = "/" + path;
+	}
+	if (path.indexOf("..") >= 0) {
+		return ERR_INCORRECTFILE;
+	}
+	if (!_fs->exists(path)) {
+		return ERR_NOFILE;
+	}
+
+	String lower = path;
+	lower.toLowerCase();
+	if (!lower.endsWith(".hex") && !lower.endsWith(".bin") && !lower.endsWith(".binary")) {
+		return ERR_INCORRECTFILE;
+	}
+
+	_flashPath = path;
+	_flashNtpStr = NTP.getTimeDateString();
+	if (_flashNtpStr.length() == 0) {
+		_flashNtpStr = "unknown";
+	}
+	_flashErrorText = "";
+
+	// Флаги выставляем до beginFlashStep, как в исходном веб-обработчике.
+	_progRunning = true;
+	_progResult = -1;
+	_progStartTime = millis();
+
+	progerr_t ret = flashByPath(path);
+	if (ret != ERROR_OK) {
+		_progRunning = false;
+		_progResult = ret;
+		DEBUGLOGPROG("startFlashByFilename: flashByPath(%s) failed: %d\r\n", path.c_str(), (int)ret);
+		return ret;
+	}
+
+	DEBUGLOGPROG("startFlashByFilename: started %s\r\n", path.c_str());
+	return ERROR_OK;
+}
+
 // Переопределяется в субмодулях для добавления специфичных полей (signature, family, ...)
 void Class_ProgBase::_chipInfoAppendFields(JsonObject &out, JsonObject &chip) {
 }

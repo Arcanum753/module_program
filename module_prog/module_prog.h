@@ -80,6 +80,13 @@ public:
 	String	filelist_GetLastSuccessFilename();
 	String	file_ComputeMD5(const String &path);
 
+	// Программный API для module_progclient (композиция, без знания о железе)
+	const CfgFile_ProgBase_t& getProgConfig() const { return CfgFile_Prog; }
+	progerr_t registerDownloadedFile(const String &filename, const String &md5);
+	progerr_t startFlashByFilename(const String &filename);
+	bool isProgRunning() const { return _progRunning; }
+	const String& getFlashError() const { return _flashErrorText; }
+
 	// Project config page (project.html)
 	void	web_ProjectInfo(AsyncWebServerRequest *request);
 	void	web_ProjectSave(AsyncWebServerRequest *request);
@@ -125,7 +132,10 @@ public:
 
 protected:
 	void _cleanupStaleUpload();
+	// Запуск прошивки конкретным субмодулем: проверка чипа + startFlash + beginFlashStep.
+	virtual progerr_t flashByPath(const String &path) = 0;
 	CfgFile_ProgBase_t CfgFile_Prog;
+	String _flashErrorText;
 	uint8_t _in;
 };
 

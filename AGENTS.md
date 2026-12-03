@@ -241,15 +241,18 @@ RST (RUN) опционален: если задан `RPICO_RST_PIN` (в env `esp
 Общие маршруты: `/prog/diskinfo`, `/prog/fileslist`, `/prog/delete`, `POST /prog/uploadfile`,
 `/prog/uploadstat`, `/prog/setmd5`, `/prog/uploadsize`, `/prog/progress`, `/prog/flash`,
 `/prog/ver`, `/prog/chipstatus`, `/project/info`, `/project/save`, `/project/chips`,
-`/project/chipinfo`, `GET /project`, `GET /prog`. Все защищены `checkAuth`.
+`/project/chipinfo`, `GET /prog`. Все защищены `checkAuth`. Страница `/project.html` и
+`GET /project` принадлежат `module_progclient`; без него API `/project/*` остаётся, а
+`chip_name` читается из `/config_prog.json` (для ISP доступен на `/avrcfg.html`).
 
 ISP-специфичные маршруты: `GET /avr/fuseread`, `POST /avr/fusewrite`, `/avr/info`,
 `POST /avr/save`, `GET /avr/readsignature`, `GET /avrcfg`.
 
 SWD- и RP2040-специфичных маршрутов нет — используются только общие маршруты `module_prog`.
 
-Веб-файлы: `_menu.html`, `prog.html`, `project.html`, `avrcfg.html`, `config_prog.json`,
-`avrisp_cfg.json`, `swd_cfg.json`, `rpico_cfg.json`, `avrisp.json` (устаревший);
+Веб-файлы: `_menu.html`, `prog.html`, `avrcfg.html`, `avrisp_cfg.json`,
+`swd_cfg.json`, `rpico_cfg.json`, `avrisp.json` (устаревший); страница проекта и
+`config_prog.json` — в `module_progclient`;
 shared `spark-md5.js` — из `core_ota`.
 
 # Конфигурация
@@ -292,7 +295,8 @@ shared `spark-md5.js` — из `core_ota`.
 
 ## Шаг 4. Настройте проект (однократно)
 
-Нажмите на ссылку **Project configuration** (или перейдите на `/project.html`):
+При сборке с `module_progclient` нажмите **Project configuration** (или перейдите на
+`/project.html`):
 - В поле **Project name** введите название проекта (например, `MyAVRProject`).
 - Из выпадающего списка **Chip** выберите целевой чип AVR (например, `ATmega328p`).
 - Нажмите **Save**.
@@ -358,7 +362,8 @@ shared `spark-md5.js` — из `core_ota`.
 
 ## Шаг 4. Настройте проект (однократно)
 
-Нажмите на ссылку **Project configuration** (или перейдите на `/project.html`):
+При сборке с `module_progclient` нажмите **Project configuration** (или перейдите на
+`/project.html`):
 - В поле **Project name** введите название проекта (например, `MySTM32Project`).
 - Из выпадающего списка **Chip** выберите целевой чип STM32 (например, `STM32F103C8`).
 - Нажмите **Save**.
@@ -413,8 +418,8 @@ shared `spark-md5.js` — из `core_ota`.
 2. Прошейте ESP с env `esp32-rpico` (`pio run -e esp32-rpico -t upload`); ФС можно не
    обновлять: `/rpico_cfg.json` с дефолтом RP2040 создаётся при старте, если его нет.
    **Если на устройстве старая ФС без страниц модуля**, второй колонки меню и `/prog.html`
-   не будет: загрузите `page_head.html`, `prog.html`, `project.html` (и `udp.html` при
-   `module_udp`) через `POST /fs/upload?path=/...` (raw body,
+   не будет: загрузите `page_head.html`, `prog.html` (и `project.html` при
+   `module_progclient`) через `POST /fs/upload?path=/...` (raw body,
    `Content-Type: application/octet-stream`) — Wi-Fi-конфиги сохранятся. Полный
    `pio run -e esp32-rpico -t uploadfs` тоже обновит страницы, но сбросит Wi-Fi-конфиги,
    `secret.json` и файлы прошивок на ФС.

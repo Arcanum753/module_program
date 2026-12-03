@@ -23,6 +23,7 @@ public:
 	uint8_t getFlashPercent() override { return swdprog.getPercent(); }
 	bool chipSpecificInit() override;
 	void web_FileUpload2Chip(AsyncWebServerRequest *request) override;
+	progerr_t flashByPath(const String &path) override;
 	void onFlashComplete() override;
 	void registerCustomRoutes() override;
 

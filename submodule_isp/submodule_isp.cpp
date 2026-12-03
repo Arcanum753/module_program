@@ -41,15 +41,6 @@ void Class_SubIsp::web_FileUpload2Chip(AsyncWebServerRequest *request) {
 	if (_fs == nullptr) 		{	return request->send(500, "text/plain", "FS not initialized");	}
 	if (request->args() == 0) 	{	return request->send(500, "text/plain", "BAD ARGS");	}
 
-	if (avrprog.isFlashBusy()) {
-		DEBUGLOGISP("web_FileUpload2Chip: BUSY\n\r");
-		return request->send(423, "text/plain", "busy");
-	}
-	if (_progRunning) {
-		DEBUGLOGISP("web_FileUpload2Chip: _progRunning already true\r\n");
-		return request->send(423, "text/plain", "busy");
-	}
-
 	String path = "";
 	for (uint8_t i = 0; i < request->args(); i++) {
 		DEBUGLOGISP("Arg %d: %s\r\n", i, request->arg(i).c_str());
@@ -57,13 +48,30 @@ void Class_SubIsp::web_FileUpload2Chip(AsyncWebServerRequest *request) {
 	}
 	if (path == "/")				{	return request->send(500, "text/plain", "BAD PATH");	}
 	if (!path.startsWith("/")) 		{path = "/" + path;}
-	if (!_fs->exists(path)) 		{	return request->send(404, "text/plain", "FileNotFound");	}
 
-	DEBUGLOGISP("\t upload status: %s\r\n", path.c_str());
+	progerr_t ret = startFlashByFilename(path);
+	if (ret == ERROR_OK) {
+		request->send(200, "text/plain", "ok");
+		DEBUGLOGISP("web_FileUpload2Chip: EERTOS flash started for %s\r\n", _flashPath.c_str());
+		return;
+	}
 
-	_flashPath = path;
-	_flashNtpStr = NTP.getTimeDateString();
+	String msg = _flashErrorText.length() > 0 ? _flashErrorText : String("flash failed");
+	if (ret == ERR_BUSY) {
+		request->send(423, "text/plain", "busy");
+	} else if (ret == ERR_NOFILE) {
+		request->send(404, "text/plain", "FileNotFound");
+	} else if (ret == ERR_INCORRECTFILE) {
+		request->send(415, "text/plain", msg);
+	} else if (ret == ERR_CHIP_OFFLINE || ret == ERR_CHIP_MISMATCH || ret == ERR_CHIP_NOT_IN_CFG) {
+		request->send(423, "text/plain", msg);
+	} else {
+		request->send(500, "text/plain", msg);
+	}
+}
 
+progerr_t Class_SubIsp::flashByPath(const String &path) {
+	(void)path;
 	uint32_t flashStart = 0;
 	uint32_t chipMemSize = 32768;
 	uint32_t pageSize = 128;
@@ -73,53 +81,48 @@ void Class_SubIsp::web_FileUpload2Chip(AsyncWebServerRequest *request) {
 
 	if (signature.length() == 0 || signature == "0x000000") {
 		if (expectedChipName.length() > 0) {
-			String errorText = "Chip offline - unable to read signature";
-			DEBUGLOGISP("web_FileUpload2Chip: %s\n\r", errorText.c_str());
-			filelist_SetProgStatus(_flashPath, _flashNtpStr, "error", errorText);
-			return request->send(423, "text/plain", errorText);
+			_flashErrorText = "Chip offline - unable to read signature";
+			DEBUGLOGISP("flashByPath: %s\n\r", _flashErrorText.c_str());
+			filelist_SetProgStatus(_flashPath, _flashNtpStr, "error", _flashErrorText);
+			return ERR_CHIP_OFFLINE;
 		}
-		DEBUGLOGISP("web_FileUpload2Chip: chip not detected, using defaults\n\r");
+		DEBUGLOGISP("flashByPath: chip not detected, using defaults\n\r");
 	} else {
-		DEBUGLOGISP("web_FileUpload2Chip: detected chip signature=%s\n\r", signature.c_str());
+		DEBUGLOGISP("flashByPath: detected chip signature=%s\n\r", signature.c_str());
 
 		ChipConfigAvr_t chipCfg;
 		bool found = chipCfg_FindBySignature(signature, chipCfg);
 
 		if (found) {
 			if (expectedChipName.length() > 0 && chipCfg.name != expectedChipName) {
-				String errorText = "Chip mismatch: expected '" + expectedChipName + "', detected '" + chipCfg.name + "'";
-				DEBUGLOGISP("web_FileUpload2Chip: %s\n\r", errorText.c_str());
-				filelist_SetProgStatus(_flashPath, _flashNtpStr, "error", errorText);
-				return request->send(423, "text/plain", errorText);
+				_flashErrorText = "Chip mismatch: expected '" + expectedChipName + "', detected '" + chipCfg.name + "'";
+				DEBUGLOGISP("flashByPath: %s\n\r", _flashErrorText.c_str());
+				filelist_SetProgStatus(_flashPath, _flashNtpStr, "error", _flashErrorText);
+				return ERR_CHIP_MISMATCH;
 			}
 			chipMemSize = chipCfg.flash_size;
 			pageSize = chipCfg.page_size;
-			DEBUGLOGISP("web_FileUpload2Chip: using config for %s (flash=%u page=%u)\n\r",
+			DEBUGLOGISP("flashByPath: using config for %s (flash=%u page=%u)\n\r",
 				chipCfg.name.c_str(), chipMemSize, pageSize);
 		} else {
 			if (expectedChipName.length() > 0) {
-				String errorText = "Chip '" + expectedChipName + "' not found in avrisp_cfg.json (signature=" + signature + ")";
-				DEBUGLOGISP("web_FileUpload2Chip: %s\n\r", errorText.c_str());
-				filelist_SetProgStatus(_flashPath, _flashNtpStr, "error", errorText);
-				return request->send(423, "text/plain", errorText);
+				_flashErrorText = "Chip '" + expectedChipName + "' not found in avrisp_cfg.json (signature=" + signature + ")";
+				DEBUGLOGISP("flashByPath: %s\n\r", _flashErrorText.c_str());
+				filelist_SetProgStatus(_flashPath, _flashNtpStr, "error", _flashErrorText);
+				return ERR_CHIP_NOT_IN_CFG;
 			}
-			DEBUGLOGISP("web_FileUpload2Chip: chip signature=%s not in avrisp_cfg.json, using defaults\n\r", signature.c_str());
+			DEBUGLOGISP("flashByPath: chip signature=%s not in avrisp_cfg.json, using defaults\n\r", signature.c_str());
 		}
 	}
 
 	if (!avrprog.startFlash(flashStart, _flashPath, chipMemSize, pageSize)) {
-		DEBUGLOGISP("web_FileUpload2Chip: startFlash() failed\r\n");
-		return request->send(500, "text/plain", "startFlash failed");
+		_flashErrorText = "startFlash failed";
+		DEBUGLOGISP("flashByPath: startFlash() failed\r\n");
+		return ERR_FLASH;
 	}
 
-	_progRunning = true;
-	_progResult = -1;
-	_progStartTime = millis();
-
 	avrprog.beginFlashStep();
-
-	request->send(200, "text/plain", "ok");
-	DEBUGLOGISP("web_FileUpload2Chip: EERTOS flash started for %s\r\n", _flashPath.c_str());
+	return ERROR_OK;
 }
 
 void Class_SubIsp::registerCustomRoutes() {

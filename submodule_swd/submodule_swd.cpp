@@ -53,15 +53,6 @@ void Class_SubSwd::web_FileUpload2Chip(AsyncWebServerRequest *request) {
 	if (_fs == nullptr) 		{	return request->send(500, "text/plain", "FS not initialized");	}
 	if (request->args() == 0) 	{	return request->send(500, "text/plain", "BAD ARGS");	}
 
-	if (swdprog.isFlashBusy()) {
-		DEBUGLOGSWD("web_FileUpload2Chip: BUSY\n\r");
-		return request->send(423, "text/plain", "busy");
-	}
-	if (_progRunning) {
-		DEBUGLOGSWD("web_FileUpload2Chip: _progRunning already true\r\n");
-		return request->send(423, "text/plain", "busy");
-	}
-
 	String path = "";
 	for (uint8_t i = 0; i < request->args(); i++) {
 		DEBUGLOGSWD("Arg %d: %s\r\n", i, request->arg(i).c_str());
@@ -69,13 +60,30 @@ void Class_SubSwd::web_FileUpload2Chip(AsyncWebServerRequest *request) {
 	}
 	if (path == "/")				{	return request->send(500, "text/plain", "BAD PATH");	}
 	if (!path.startsWith("/")) 		{path = "/" + path;}
-	if (!_fs->exists(path)) 		{	return request->send(404, "text/plain", "FileNotFound");	}
 
-	DEBUGLOGSWD("\t upload status: %s\r\n", path.c_str());
+	progerr_t ret = startFlashByFilename(path);
+	if (ret == ERROR_OK) {
+		request->send(200, "text/plain", "ok");
+		DEBUGLOGSWD("web_FileUpload2Chip: EERTOS flash started for %s\r\n", _flashPath.c_str());
+		return;
+	}
 
-	_flashPath = path;
-	_flashNtpStr = NTP.getTimeDateString();
+	String msg = _flashErrorText.length() > 0 ? _flashErrorText : String("flash failed");
+	if (ret == ERR_BUSY) {
+		request->send(423, "text/plain", "busy");
+	} else if (ret == ERR_NOFILE) {
+		request->send(404, "text/plain", "FileNotFound");
+	} else if (ret == ERR_INCORRECTFILE) {
+		request->send(415, "text/plain", msg);
+	} else if (ret == ERR_CHIP_OFFLINE || ret == ERR_CHIP_MISMATCH || ret == ERR_CHIP_NOT_IN_CFG) {
+		request->send(423, "text/plain", msg);
+	} else {
+		request->send(500, "text/plain", msg);
+	}
+}
 
+progerr_t Class_SubSwd::flashByPath(const String &path) {
+	(void)path;
 	uint32_t flashStart = DEFAULT_FLASH_START_ADDR;
 	uint32_t chipMemSize = DEFAULT_PAGE_SIZE * 64;
 	uint32_t pageSize = DEFAULT_PAGE_SIZE;
@@ -89,24 +97,24 @@ void Class_SubSwd::web_FileUpload2Chip(AsyncWebServerRequest *request) {
 
 	if (idcode == 0) {
 		if (expectedChipName.length() > 0) {
-			String errorText = "Chip offline - unable to read IDCODE";
-			DEBUGLOGSWD("web_FileUpload2Chip: %s\n\r", errorText.c_str());
-			filelist_SetProgStatus(_flashPath, _flashNtpStr, "error", errorText);
-			return request->send(423, "text/plain", errorText);
+			_flashErrorText = "Chip offline - unable to read IDCODE";
+			DEBUGLOGSWD("flashByPath: %s\n\r", _flashErrorText.c_str());
+			filelist_SetProgStatus(_flashPath, _flashNtpStr, "error", _flashErrorText);
+			return ERR_CHIP_OFFLINE;
 		}
-		DEBUGLOGSWD("web_FileUpload2Chip: chip not detected, using defaults\n\r");
+		DEBUGLOGSWD("flashByPath: chip not detected, using defaults\n\r");
 	} else {
-		DEBUGLOGSWD("web_FileUpload2Chip: detected chip ID=0x%08x\n\r", idcode);
+		DEBUGLOGSWD("flashByPath: detected chip ID=0x%08x\n\r", idcode);
 
 		ChipConfig_t chipCfg;
 		bool found = chipCfg_FindById(idcode, chipCfg);
 
 		if (found) {
 			if (expectedChipName.length() > 0 && chipCfg.name != expectedChipName) {
-				String errorText = "Chip mismatch: expected '" + expectedChipName + "', detected '" + chipCfg.name + "'";
-				DEBUGLOGSWD("web_FileUpload2Chip: %s\n\r", errorText.c_str());
-				filelist_SetProgStatus(_flashPath, _flashNtpStr, "error", errorText);
-				return request->send(423, "text/plain", errorText);
+				_flashErrorText = "Chip mismatch: expected '" + expectedChipName + "', detected '" + chipCfg.name + "'";
+				DEBUGLOGSWD("flashByPath: %s\n\r", _flashErrorText.c_str());
+				filelist_SetProgStatus(_flashPath, _flashNtpStr, "error", _flashErrorText);
+				return ERR_CHIP_MISMATCH;
 			}
 			flashStart = chipCfg.flash_start;
 			chipMemSize = chipCfg.flash_size;
@@ -114,35 +122,30 @@ void Class_SubSwd::web_FileUpload2Chip(AsyncWebServerRequest *request) {
 			wordSize = chipCfg.word_size;
 			cswValue = chipCfg.csw_value;
 			swdprog.setChipFamily(chipCfg.family);
-			DEBUGLOGSWD("web_FileUpload2Chip: using config for %s (family=%s flash=%u start=0x%08x page=%u word=%u csw=0x%08x)\n\r",
+			DEBUGLOGSWD("flashByPath: using config for %s (family=%s flash=%u start=0x%08x page=%u word=%u csw=0x%08x)\n\r",
 				chipCfg.name.c_str(), chipCfg.family.c_str(), chipMemSize, flashStart, pageSize, wordSize, cswValue);
 		} else {
 			if (expectedChipName.length() > 0) {
 				char idStr[12];
 				snprintf(idStr, sizeof(idStr), "0x%08x", idcode);
-				String errorText = "Chip '" + expectedChipName + "' not found in swd_cfg.json (IDCODE=" + String(idStr) + ")";
-				DEBUGLOGSWD("web_FileUpload2Chip: %s\n\r", errorText.c_str());
-				filelist_SetProgStatus(_flashPath, _flashNtpStr, "error", errorText);
-				return request->send(423, "text/plain", errorText);
+				_flashErrorText = "Chip '" + expectedChipName + "' not found in swd_cfg.json (IDCODE=" + String(idStr) + ")";
+				DEBUGLOGSWD("flashByPath: %s\n\r", _flashErrorText.c_str());
+				filelist_SetProgStatus(_flashPath, _flashNtpStr, "error", _flashErrorText);
+				return ERR_CHIP_NOT_IN_CFG;
 			}
 			swdprog.setChipFamily("stm32f1");
-			DEBUGLOGSWD("web_FileUpload2Chip: chip ID=0x%08x not in swd_cfg.json, using defaults (family=stm32f1)\n\r", idcode);
+			DEBUGLOGSWD("flashByPath: chip ID=0x%08x not in swd_cfg.json, using defaults (family=stm32f1)\n\r", idcode);
 		}
 	}
 
 	if (!swdprog.startFlash(flashStart, _flashPath, chipMemSize, pageSize, wordSize, cswValue)) {
-		DEBUGLOGSWD("web_FileUpload2Chip: startFlash() failed\r\n");
-		return request->send(500, "text/plain", "startFlash failed");
+		_flashErrorText = "startFlash failed";
+		DEBUGLOGSWD("flashByPath: startFlash() failed\r\n");
+		return ERR_FLASH;
 	}
 
-	_progRunning = true;
-	_progResult = -1;
-	_progStartTime = millis();
-
 	swdprog.beginFlashStep();
-
-	request->send(200, "text/plain", "ok");
-	DEBUGLOGSWD("web_FileUpload2Chip: EERTOS flash started for %s\r\n", _flashPath.c_str());
+	return ERROR_OK;
 }
 
 void Class_SubSwd::registerCustomRoutes() {

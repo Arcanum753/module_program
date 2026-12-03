@@ -123,11 +123,6 @@ void Class_ProgBase::registerCommonRoutes() {
 		web_ProjectChipInfo(request);
 	});
 
-	ESPHTTPServer.on("/project", HTTP_GET, [this](AsyncWebServerRequest *request) {
-		if (!ESPHTTPServer.checkAuth(request)) { return request->requestAuthentication(); };
-		ESPHTTPServer.handleFileRead("/web/project.html", request);
-	});
-
 	ESPHTTPServer.on("/prog", HTTP_GET, [this](AsyncWebServerRequest *request) {
 		if (!ESPHTTPServer.checkAuth(request)) { return request->requestAuthentication(); };
 		ESPHTTPServer.handleFileRead("/web/prog.html", request);
@@ -587,6 +582,8 @@ void Class_ProgBase::web_ProjectSave(AsyncWebServerRequest *request) {
 	}
 
 	if (cfg_FileSaveFromWeb(newCfg) == 0) {
+		// Гарантируем, что память совпадает с только что записанным файлом.
+		cfg_FileLoad();
 		request->send(200, "text/plain", "OK");
 		DEBUGLOGPROG("web_ProjectSave: saved project='%s' chip='%s'\r\n",
 			newCfg.project_name.c_str(), newCfg.chip_name.c_str());
