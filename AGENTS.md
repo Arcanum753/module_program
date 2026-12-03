@@ -241,9 +241,10 @@ RST (RUN) опционален: если задан `RPICO_RST_PIN` (в env `esp
 Общие маршруты: `/prog/diskinfo`, `/prog/fileslist`, `/prog/delete`, `POST /prog/uploadfile`,
 `/prog/uploadstat`, `/prog/setmd5`, `/prog/uploadsize`, `/prog/progress`, `/prog/flash`,
 `/prog/ver`, `/prog/chipstatus`, `/project/info`, `/project/save`, `/project/chips`,
-`/project/chipinfo`, `GET /prog`. Все защищены `checkAuth`. Страница `/project.html` и
-`GET /project` принадлежат `module_progclient`; без него API `/project/*` остаётся, а
-`chip_name` читается из `/config_prog.json` (для ISP доступен на `/avrcfg.html`).
+`/project/chipinfo`, `GET /prog`. Все защищены `checkAuth`. Страница `/project.html`
+принадлежит `module_progclient` (маршрут `/project` не регистрируется: AsyncWebServer
+сопоставляет URI по префиксу и перехватил бы `/project/*`); без клиента API `/project/*`
+остаётся, а `chip_name` читается из `/config_prog.json` (для ISP доступен на `/avrcfg.html`).
 
 ISP-специфичные маршруты: `GET /avr/fuseread`, `POST /avr/fusewrite`, `/avr/info`,
 `POST /avr/save`, `GET /avr/readsignature`, `GET /avrcfg`.
@@ -254,6 +255,19 @@ SWD- и RP2040-специфичных маршрутов нет — исполь
 `swd_cfg.json`, `rpico_cfg.json`, `avrisp.json` (устаревший); страница проекта и
 `config_prog.json` — в `module_progclient`;
 shared `spark-md5.js` — из `core_ota`.
+
+## Программный запуск прошивки
+
+`Class_ProgBase` предоставляет публичный API для `module_progclient`:
+`getProgConfig()`, `registerDownloadedFile()`, `startFlashByFilename()`, `isProgRunning()`,
+`isFlashBusy()`, `getFlashError()`. Субмодули реализуют защищённый
+`virtual progerr_t flashByPath(const String&) = 0`; `startFlashByFilename()` проверяет
+занятость/файл, выставляет `_progRunning` и вызывает `flashByPath()`. Веб-обработчик
+`web_FileUpload2Chip` использует тот же путь, поэтому ручной и автоматический запуск
+идентичны.
+
+После успешной ISP-прошивки `flashStep` вызывает `pmode_end()`, отпускает RESET и цель
+сразу запускает новую прошивку; отдельный `/prog/chipstatus` для этого не нужен.
 
 # Конфигурация
 
