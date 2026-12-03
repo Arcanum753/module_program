@@ -639,11 +639,10 @@ void ESP_AVRISP::flashStep() {
         }
         
         case FLASH_DONE: {
-            // Если была ошибка — освобождаем SPI и пины (аналог pmode_end)
-            if (_flashError) {
-                DEBUGLOGISP("flashStep: FLASH_DONE with error, releasing SPI\r\n");
-                pmode_end();
-            }
+            // Всегда освобождаем SPI/RESET: после успешной прошивки цель
+            // должна сразу выйти из reset и запустить новую прошивку.
+            DEBUGLOGISP("flashStep: FLASH_DONE, releasing SPI/RESET\r\n");
+            pmode_end();
             // Очищаем HEX-буфер
             _hexBinDataBuf.clear();
             // Сообщаем о завершении — вызываем callback в module_prog_isp
