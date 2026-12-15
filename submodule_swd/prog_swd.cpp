@@ -496,7 +496,7 @@ void ESP_PROGSWD::stm32Fx_halt() {
 }
 // work
 void ESP_PROGSWD::stm32Fx_unhalt() {
-  stm32Fx_write_register(DEMCR, SWD_UNHALT, 0);
+  stm32Fx_write_register(DHCSR, SWD_UNHALT, 0);
 }
 // work
 void ESP_PROGSWD::stm32Fx_rst(){

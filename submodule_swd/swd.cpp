@@ -140,8 +140,11 @@ bool swd_AP_Read_once(unsigned addr, uint32_t &data) {
   return swd_transfer(addr, 1, 1, data);
 }
 
-// Восстановление линии SWD после WAIT/FAULT/ошибки паритета:
-// без line reset все последующие транзакции остаются рассинхронизированными.
+// Восстановление линии SWD после FAULT/ошибки паритета: line reset + JTAG-to-SWD
+// и очистка sticky-ошибок DP (DP_ABORT = 0x1e).
+// WAIT (ack=2) — штатный ответ (например, после запроса питания DP или posted
+// AP-записи) и сюда не попадает: его нужно просто повторить, иначе line reset
+// сбивает цель (ack=7).
 static void swd_recover_line() {
   swd_write(0xffffffff, 32);
   swd_write(0xffffffff, 32);
@@ -163,13 +166,17 @@ bool swd_transfer(unsigned port_address, bool APorDP, bool RorW, uint32_t &data)
   bool parity = APorDP ^ RorW ^ ((port_address >> 2) & 1) ^ ((port_address >> 3) & 1);
   uint8_t filled_address = (1 << 0) | (APorDP << 1) | (RorW << 2) | ((port_address & 0xC) << 1) | (parity << 5) | (1 << 7);
   swd_write(filled_address, 8);
-  if (swd_read(3) == 1)  {
+  uint8_t ack = swd_read(3);
+  if (ack == 1)  {
     if (RorW)    { // Reading 32 bits from SWD
       data = swd_read(32);
-      if (swd_read(1) == swd_calculate_parity(data))      {
+      uint8_t p = swd_read(1);
+      if (p == swd_calculate_parity(data))      {
         swd_write(0, 1);
         return true;
       }
+      DEBUGLOGSWD("swd_transfer: parity err ap=%d rw=%d a=%02x data=%08x p=%d\r\n",
+                  APorDP, RorW, port_address, (unsigned)data, p);
     }
     else  { // Writing 32bits to SWD
       swd_write(data, 32);
@@ -177,6 +184,15 @@ bool swd_transfer(unsigned port_address, bool APorDP, bool RorW, uint32_t &data)
       swd_write(0, 1);
       return true;
     }
+  } else if (ack != 2) {
+    DEBUGLOGSWD("swd_transfer: ack=%d ap=%d rw=%d a=%02x\r\n",
+                ack, APorDP, RorW, port_address);
+  }
+  if (ack == 2) {
+    // WAIT: цель просит повторить (posted AP-запись ещё выполняется);
+    // просто освобождаем линию и даём повторить.
+    swd_write(0, 32);
+    return false;
   }
   swd_recover_line();
   return false;

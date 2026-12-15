@@ -147,11 +147,12 @@ IDCODE, mass-erase + program + reset. Обёртка над `ESP_PROGSWD swdprog
 - STM32F1 (протестировано)
 - STM32F4 (протестировано)
 
-Восстановление SWD: `swd_recover_line()` выполняет line reset и очищает sticky-ошибки
-DP (`DP_ABORT=0x1e`) в ветках ошибок `swd_transfer()` и `swd_transfer16()`. Без этого
-после сбоя чтения `DP_RDBUFF` (WAIT/FAULT/ошибка паритета) все последующие AP-транзакции
-остаются рассинхронизированными и идут как отказ (`0 0 0`), что на F4 проявлялось как
-`Flash write error at 0x08000000` / `HEX: flash write error` сразу на первом слове.
+Восстановление SWD: `swd_recover_line()` выполняет line reset, JTAG-to-SWD и очищает
+sticky-ошибки DP (`DP_ABORT=0x1e`) в ветках ошибок `swd_transfer()` и `swd_transfer16()`.
+Он вызывается только для FAULT (ack=4) и ошибки паритета. **WAIT (ack=2) — штатный
+ответ** (posted AP-запись на STM32F1 ещё выполняется, `DP_RDBUFF` отвечает WAIT, следующий
+запрос успешен), его нужно просто повторить (`swd_write(0, 32)` и `return false` без
+`line reset`): line reset на WAIT переводил цель в нерабочее состояние (`ack=7` навсегда).
 
 HIL 2026-12-15 (вторая сессия, исправлено): **повторная инициализация SWD-пина ломала обмен.**
 `swd_gpio_init()` переводит `SWDPIN_DATA` в `INPUT_PULLUP`, но не сбрасывал `turn_state`.
@@ -168,6 +169,16 @@ HIL 2026-12-15: STM32F411 (`STM32F411-F411Test-2.bin`, 20 040 Б) прошит �
 с `prog_status=ok`, `lastInstalledVersion=2`, 48 179 мс, 0.43 КБ/с; STM32F103C8 `.bin`
 (37 084 Б) прошит (`prog_status=ok`), `.hex` 104 КБ прошивался минуты с `Task watchdog`
 reset (см. известные проблемы).
+
+HIL 2026-12-15 (вечер, F103): **исправлен `stm32Fx_unhalt()` — писал `SWD_UNHALT` в
+`DEMCR` (0xe000edfc) вместо `DHCSR` (0xe000edf0).** Из-за этого `C_HALT` не снимался и
+после `SYSRESETREQ` ядро оставалось в halt («выполнение кода зависает»). После исправления
+`DHCSR` после reset читается как `0x03010000` (`S_HALT=0`). Также убран debug-принт на
+каждый WAIT (он заливал serial и замедлял прошивку в ~5 раз: 625 КБ лога на 71%).
+Проверено: `/prog/flash` F103 `.bin` v3 — 100%, `prog_status=ok`, ~39 с, 0.94–0.96 КБ/с;
+после смены пары chip/project и возврата — повторное скачивание + autoFlash `ok`,
+успешный `flashed ok=true` с `filename=STM32F103C8-F103Test-3.bin` дошёл на сервер,
+`prog_date` обновился, `prog_time=39777` мс. `swd_init` оба раза читает `0x1ba01477`.
 
 # submodule_rpico — программатор RP2040 SWD
 
@@ -520,15 +531,13 @@ engine-часть в `submodule_isp_engine.cpp`.
   транзакции `0 0 0` / `write_bank returned 1 at addr 0x08000000`. Нужно возвращать
   `bool` из `stm32f1_unlock_erase_flash()` и прерывать прошивку с явной ошибкой
   `erase timeout` (не проверено на железе: цель F103 после этого перестала отвечать по AP).
-- **SWD (стенд F103, 2026-12-15): AP недоступен при живом DP.** После череды прерванных
-  mass-erase/write цель STM32F103C8 читает IDCODE (`0x1ba01477`), но любая AP-транзакция
-  зависает: `AP_TAR`/`AP_DRW` (posted) проходят, а следующий `DP_RDBUFF` возвращает
-  WAIT/FAULT → `Flash write error at 0x08000000` на первом же регистре `FLASH_KEYR`.
-  Сброс питания цели не помог. Наиболее вероятно — состояние option bytes/RDP после
-  прерванного массового стирания (см. пункт выше); восстановление — внешний ST-Link
-  в режиме «connect under reset» (у env `esp32-swd-progclient` нет пина NRST, программно
-  сбросить цель нельзя — в отличие от `submodule_rpico` с `RPICO_RST_PIN`).
-  Для будущих HIL стоит завести `SWD_RST_PIN` по аналогии с RP2040.
+- **SWD (стенд F103, 2026-12-15): «AP недоступен» — ложная тревога, исправлено.**
+  `DP_RDBUFF` после posted AP-записи штатно получает один WAIT и проходит на ретрае; ошибкой
+  была реакция `swd_recover_line()` (line reset) на WAIT в `123e0e3` и debug-принт на
+  каждый WAIT. После выделения WAIT в отдельную ветку и исправления `stm32Fx_unhalt()`
+  F103 прошивается и запускается (см. HIL выше). `stm32f1_unlock_erase_flash()` при
+  таймауте по-прежнему молча возвращает управление — дефект остаётся.
+  Для будущих HIL полезно завести `SWD_RST_PIN` по аналогии с RP2040.
 
 # Терминальные команды
 
