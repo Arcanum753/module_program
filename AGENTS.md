@@ -153,6 +153,17 @@ DP (`DP_ABORT=0x1e`) в ветках ошибок `swd_transfer()` и `swd_trans
 остаются рассинхронизированными и идут как отказ (`0 0 0`), что на F4 проявлялось как
 `Flash write error at 0x08000000` / `HEX: flash write error` сразу на первом слове.
 
+HIL 2026-12-15 (вторая сессия, исправлено): **повторная инициализация SWD-пина ломала обмен.**
+`swd_gpio_init()` переводит `SWDPIN_DATA` в `INPUT_PULLUP`, но не сбрасывал `turn_state`.
+Второй `swd_init()` (в `flashStep` → `stm32Fx_begin`) видел `turn_state=1` («линия уже
+выход»), `swd_write()` не вызывал `swd_turn(1)` — данные не выдавались на линию, IDCODE
+читался «мусорным» (`0x079905ae`, `0x647b2fe4`), а все AP-записи шли как `0 0 0`.
+Исправлено: `turn_state = 0;` в начале `swd_gpio_init()`. Дополнительно `swd_init()`
+инициализирует `idcode = 0` и возвращает 0 при неудачном чтении (раньше возвращалось
+неинициализированное значение стека, из-за чего `flashByPath` уходил в ветку
+`Chip '<name>' not found in swd_cfg.json (IDCODE=0x...)` вместо `Chip offline`).
+Лог после фикса: `swd_init` → `idcode: 1ba01477` (дважды), `1 DP Write ...` вместо `0 ...`.
+
 HIL 2026-12-15: STM32F411 (`STM32F411-F411Test-2.bin`, 20 040 Б) прошит через `/prog/flash`
 с `prog_status=ok`, `lastInstalledVersion=2`, 48 179 мс, 0.43 КБ/с; STM32F103C8 `.bin`
 (37 084 Б) прошит (`prog_status=ok`), `.hex` 104 КБ прошивался минуты с `Task watchdog`
@@ -502,6 +513,22 @@ engine-часть в `submodule_isp_engine.cpp`.
   `esp_task_wdt_reset()` (в отличие от BIN-цикла); на F103 `.hex` 104 КБ это даёт минуты
   прошивки и `Task watchdog` reset ESP32 (HTTP/прогресс зависают). Нужно сбрасывать WDT
   в HEX-потоке/колбэке и проверить скорость; для F103 предпочтителен `.bin`.
+- **SWD: молчаливый таймаут mass-erase (`stm32f1_unlock_erase_flash()`).** Цикл ожидания
+  `stm32f1_flash_busy()` при `millis() - timeout > 2000` делает `return;` без ошибки, после
+  чего `flashStep()` продолжает unlock/erase/write на незавершённом стирании. Наблюдение
+  HIL 2026-12-15: `1 1 0 Write Register: 0x40022004 : 0x45670123` (KEY1) и далее все
+  транзакции `0 0 0` / `write_bank returned 1 at addr 0x08000000`. Нужно возвращать
+  `bool` из `stm32f1_unlock_erase_flash()` и прерывать прошивку с явной ошибкой
+  `erase timeout` (не проверено на железе: цель F103 после этого перестала отвечать по AP).
+- **SWD (стенд F103, 2026-12-15): AP недоступен при живом DP.** После череды прерванных
+  mass-erase/write цель STM32F103C8 читает IDCODE (`0x1ba01477`), но любая AP-транзакция
+  зависает: `AP_TAR`/`AP_DRW` (posted) проходят, а следующий `DP_RDBUFF` возвращает
+  WAIT/FAULT → `Flash write error at 0x08000000` на первом же регистре `FLASH_KEYR`.
+  Сброс питания цели не помог. Наиболее вероятно — состояние option bytes/RDP после
+  прерванного массового стирания (см. пункт выше); восстановление — внешний ST-Link
+  в режиме «connect under reset» (у env `esp32-swd-progclient` нет пина NRST, программно
+  сбросить цель нельзя — в отличие от `submodule_rpico` с `RPICO_RST_PIN`).
+  Для будущих HIL стоит завести `SWD_RST_PIN` по аналогии с RP2040.
 
 # Терминальные команды
 

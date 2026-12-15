@@ -47,6 +47,12 @@ static volatile bool turn_state = 0;
 
 
 void swd_gpio_init()  {
+  // pinMode() ниже переводит линию DATA во вход, а swd_write() определяет
+  // направление по turn_state. Без сброса turn_state повторная инициализация
+  // (второй swd_init в flashStep) оставляет turn_state=1 («выход»), swd_write()
+  // не вызывает swd_turn(1) и данные не выдаются на линию: цель отвечает
+  // «мусорным» IDCODE, а весь обмен идёт как отказ.
+  turn_state = 0;
   if (!gpioInitState) { gpioInitState = true; }
   pinMode(SWDPIN_DATA,   INPUT_PULLUP);
   pinMode(SWDPIN_CLK,  OUTPUT);
@@ -62,8 +68,8 @@ uint32_t swd_init() { //Returns the ID
   swd_write(0, 32);
   swd_write(0, 32);
 
-  uint32_t idcode;
-  swd_DP_Read(DP_IDCODE, idcode);
+  uint32_t idcode = 0;
+  if (!swd_DP_Read(DP_IDCODE, idcode)) { idcode = 0; }
   DEBUGLOGSWD("idcode: %08x \r\n", idcode);
   return idcode;
 }

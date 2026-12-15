@@ -235,6 +235,16 @@ bool Class_ProgBase::filelist_AddEntry(const String &filename, const String &upl
 		if (strcmp(entry["filename"].as<const char*>(), normalizedName.c_str()) == 0) {
 			entry["upload_date"] = upload_date;
 			entry["md5"] = md5;
+			// Файл скачан или загружен заново — прошлый результат прошивки больше не
+			// действителен. Без сброса повторная синхронизация (например, после смены
+			// пары chip/project) считает файл установленным и не прошивает его.
+			entry.remove("prog_status");
+			entry.remove("prog_date");
+			entry.remove("prog_time");
+			entry.remove("prog_error");
+			entry.remove("prog_error_stage");
+			entry.remove("prog_error_percent");
+			entry.remove("prog_speed");
 			return core_json.jsonFileSaveDoc(PROG_FILELIST_JSON, doc);
 		}
 	}
