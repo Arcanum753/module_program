@@ -31,20 +31,34 @@ void Class_SubSwd::web_CheckChipStatus(AsyncWebServerRequest *request) {
 	String values = "";
 
 	if (_progRunning || swdprog.isFlashBusy()) {
-		values += "status|busy|div\n";
+		values += "chipstatus|busy|div\n";
 		request->send(200, "text/plain", values);
 		return;
 	}
 
 	if (swdprog.isChipCheckBusy()) {
-		values += "status|checking|div\n";
+		values += "chipstatus|checking|div\n";
+		request->send(200, "text/plain", values);
+		return;
+	}
+
+	// Свежий результат EERTOS-проверки из onChipCheckComplete: отдаём connected/disconnected.
+	// По истечении CHIP_STATUS_TIMEOUT запускаем проверку заново.
+	if (_chipStatusTime > 0 && (millis() - _chipStatusTime) < (CHIP_STATUS_TIMEOUT * 1000UL)) {
+		if (_chipConnected) {
+			values += "chipstatus|connected|div\n";
+			values += "chipid|0x" + String(_chipId, HEX) + "|div\n";
+		} else {
+			values += "chipstatus|disconnected|div\n";
+			values += "chipid|0|div\n";
+		}
 		request->send(200, "text/plain", values);
 		return;
 	}
 
 	swdprog.startChipCheck();
 
-	values += "status|checking|div\n";
+	values += "chipstatus|checking|div\n";
 	request->send(200, "text/plain", values);
 	DEBUGLOGSWD("web_CheckChipStatus: EERTOS chip check started\r\n");
 }

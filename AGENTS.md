@@ -196,6 +196,20 @@ HIL F411 (устройство на COM4, DHCP `192.168.88.114`, прошивк�
 периодический autoFlash — check через 60 с, download → flash → `idle` за 99 с,
 `downloaded` и `flashed ok=true` с `filename=STM32F411-F411Test-2.bin` дошли,
 `prog_date` обновился (`prog_time=34684` мс).
+HIL F411 HEX (2026-12-15, продолжение): `STM32F411-F411Test-1.hex` (56 459 Б) загружен
+в FS через `POST /fs/upload` и прошит `/prog/flash` — 100 %, 35.9 с, 0.57 КБ/с,
+`prog_status=ok`, `prog_time=35891` мс, `post-reset DHCSR=0x03010000`; бинарный
+эквивалент совпадает с v2 `.bin` (20 040 Б, MD5 `e479736b69a1e5f13b9dc690ef9e7597`).
+HIL F103 (2026-12-16): `GET /prog/chipstatus` исправлен — поле `chipstatus` и результат
+`onChipCheckComplete`: `checking` на время EERTOS-проверки, затем (в пределах
+`CHIP_STATUS_TIMEOUT`) `connected`/`disconnected` + `chipid|0x...|0`; `busy` при
+прошивке. Проверено на F103: `chipstatus|connected|div`, `chipid|0x1ba01477|div`.
+Искусственный `Erase timeout`: временный хук `SWD_ERASE_TIMEOUT_TEST` в
+`stm32f1_flash_busy()` (удалён после теста, в релиз не входит); `/prog/flash` —
+`200 ok`, затем `progStatus|error`, `progError|Erase timeout`, `stage=FLASH_WRITE`,
+`percent=0`, `prog_time=3239` мс; цель отпущена. После удаления хука чистая прошивка
+`0.011.20261216_0012.0145`: штатная прошивка v3 `.bin` — 39.7 с, 0.96 КБ/с,
+`prog_status=ok`, `DHCSR=0x03010000`.
 
 # submodule_rpico — программатор RP2040 SWD
 
@@ -318,6 +332,12 @@ shared `spark-md5.js` — из `core_ota`.
 
 После успешной ISP-прошивки `flashStep` вызывает `pmode_end()`, отпускает RESET и цель
 сразу запускает новую прошивку; отдельный `/prog/chipstatus` для этого не нужен.
+
+`GET /prog/chipstatus` в SWD: `chipstatus|busy|div` при прошивке, `chipstatus|checking|div`
+во время EERTOS-проверки/при её запуске; после `onChipCheckComplete` (в пределах
+`CHIP_STATUS_TIMEOUT`) — `chipstatus|connected|div` + `chipid|0x...|div` или
+`chipstatus|disconnected|div` + `chipid|0|div`. При устаревании кэша проверка
+запускается заново.
 
 # Конфигурация
 
@@ -543,6 +563,12 @@ engine-часть в `submodule_isp_engine.cpp`.
   каждый WAIT. После выделения WAIT в отдельную ветку и исправления `stm32Fx_unhalt()`
   F103 прошивается и запускается (см. HIL выше). HEX-WDT и таймаут масс-стирания также
   исправлены. Для будущих HIL полезно завести `SWD_RST_PIN` по аналогии с RP2040.
+- **ISP (стенд ATmega328P, 2026-12-15): транзиентная `Chip offline - unable to read signature`.**
+  Один промежуточный цикл autoFlash не прочитал сигнатуру (`flashed ok=false`); повторный
+  ручной `/prog/flash` и последующие autoFlash-циклы, а также ручная прошивка `.hex`/`.bin`
+  прошли (`prog_status=ok`). Не локализовано, отложено на следующую сессию: проверить
+  питание/линии SPI/RESET, логи `[M_ISP]` (`chipSignRead`, `pmode_*`, `chipCheckStep`),
+  ретраи и тайминги поиска чипа. Наблюдение — Desktop `avr-fota - что осталось.md`.
 
 # Терминальные команды
 
@@ -556,10 +582,15 @@ engine-часть в `submodule_isp_engine.cpp`.
 - HIL-стенд (уровень 5): реальный ATmega328P/STM32F103, прошивка эталонного HEX,
   верификация, чтение fuses/IDCODE, проверка `CHIP_MISMATCH` (см. `../../TESTING.md`).
 - HIL 2026-12-15 (программаторы в `module_progclient`): STM32F411 `.bin` v2 — `ok`
-  (48.2 с, 0.43 КБ/с; повторно 34 с, 0.59 КБ/с, `DHCSR=0x03010000`); STM32F103C8 `.bin`
+  (48.2 с, 0.43 КБ/с; повторно 34 с, 0.59 КБ/с, `DHCSR=0x03010000`), `.hex` v1 — `ok`
+  (35.9 с, 0.57 КБ/с, `prog_time=35891` мс, `DHCSR=0x03010000`); STM32F103C8 `.bin`
   v2/v3 — `ok`, `.hex` исправлен (кооперативный парсер: 40 с, 0.93 КБ/с, без WDT);
-  ATmega328P `.bin/.hex` v3–v5 — `ok` (v5: 3.5 с, периодический autoFlash 58.5/49.3 с);
-  RP2040 `.bin` v1–v2 — `ok` (~6 с).
+  ATmega328P `.bin/.hex` v3–v5 — `ok` (v5 `.bin`: 3.5 с, периодический autoFlash 58.5/49.3 с;
+  v4 `.hex` 18 255 Б: ручной `/prog/flash` 4.3 с, `prog_time=4059` мс, бинарный эквивалент
+  совпадает с v5 `.bin` по MD5);
+  RP2040 `.bin` v1–v2 — `ok` (~6 с); регресс 2026-12-16 (свежая прошивка
+  `0.011.20261216_0016.0146`): `RP2040-PicoTest-6.bin` — 100 %, 7.1 с, 2.31 КБ/с,
+  `prog_status=ok`, verify/reset `done: ok`, `state=idle`, `lastInstalledVersion=6`.
 - RP2040 (HIL): Pico, прошивка `pico_100ms.bin`/`pico_500ms.bin`/`pico_1s.bin`/`pico_2s.bin`
   из `hex_bin/`, проверка мигания LED GPIO25 и статуса `ok` в списке файлов.
   **Пройдено 2026-11-20:** все 4 прошивки прошиты и подтверждены пользователем
