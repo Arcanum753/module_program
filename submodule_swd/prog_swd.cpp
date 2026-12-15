@@ -440,6 +440,8 @@ void ESP_PROGSWD::flashStep() {
                 stm32Fx_halt();
                 stm32Fx_unhalt();
                 stm32Fx_rst();
+                delay(5);
+                DEBUGLOGSWD("flashStep: post-reset DHCSR=0x%08x\r\n", stm32f_read_register(DHCSR));
                 _flashState = FLASH_DONE;
                 break;
             }
@@ -458,6 +460,8 @@ void ESP_PROGSWD::flashStep() {
                 stm32Fx_halt();
                 stm32Fx_unhalt();
                 stm32Fx_rst();
+                delay(5);
+                DEBUGLOGSWD("flashStep: post-reset DHCSR=0x%08x\r\n", stm32f_read_register(DHCSR));
                 
                 _flashState = FLASH_DONE;
                 break;

@@ -190,6 +190,12 @@ HIL 2026-12-15 (вечер, F103): **исправлен `stm32Fx_unhalt()` — �
 Периодический autoFlash (без ручного `/progclient/check`): после смены пары и возврата
 check сработал через 58 с, download → flash → `idle` за 100.7 с, `flashed ok=true`
 и `downloaded` дошли, `prog_date` обновился (`prog_time=39623` мс).
+HIL F411 (устройство на COM4, DHCP `192.168.88.114`, прошивка ESP32 `0.009.20261215_2334.0141`):
+`/prog/flash` `STM32F411-F411Test-2.bin` — 34 с, 0.59 КБ/с, `prog_status=ok`,
+после reset в лог выводится `post-reset DHCSR=0x03010000` (`S_HALT=0`, unhalt корректен);
+периодический autoFlash — check через 60 с, download → flash → `idle` за 99 с,
+`downloaded` и `flashed ok=true` с `filename=STM32F411-F411Test-2.bin` дошли,
+`prog_date` обновился (`prog_time=34684` мс).
 
 # submodule_rpico — программатор RP2040 SWD
 
