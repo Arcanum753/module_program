@@ -31,9 +31,9 @@ void ESP_PROGSWD::stm32f1_flash_unlock(uint32_t bank_offset) {
 }
 
 // stm32F1xxx
-void ESP_PROGSWD::stm32f1_unlock_erase_flash() {
+bool ESP_PROGSWD::stm32f1_unlock_erase_flash() {
   DEBUGLOGSWD(__FUNCTION__);	DEBUGLOGSWD("\r\n");
-  long timeout = millis();
+  uint32_t timeout = millis();
 
   stm32f1_flash_unlock(FLASH_BANK1_OFFSET);
   // commands to erase flash mem
@@ -41,9 +41,13 @@ void ESP_PROGSWD::stm32f1_unlock_erase_flash() {
   stm32Fx_write_register(FLASH_CR + FLASH_BANK1_OFFSET, FLASH_CR_STRT | FLASH_CR_MER , 0);
 
   while (stm32f1_flash_busy())  {
-    if( millis() - timeout > 2000 )  { return ; }
+    if( millis() - timeout > 2000 )  {
+      DEBUGLOGSWD("stm32f1_unlock_erase_flash: erase timeout\r\n");
+      return false;
+    }
     delayMicroseconds(50);
   }
+  return true;
 }
 
 bool ESP_PROGSWD::stm32f1_flash_busy(void) {

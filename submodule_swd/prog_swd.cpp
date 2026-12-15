@@ -19,27 +19,6 @@
 #include "stm32f1_flash.h"
 #include "stm32f4_flash.h"
 
-// ===== Callback для потоковой записи HEX в flash =====
-// Вызывается из hexFileParseStreamWrite() для каждого чанка данных.
-// userData — это указатель на ESP_PROGSWD.
-static int hex_write_to_flash_cb(uint32_t chunkAddr, const uint8_t *data, uint32_t size, void *userData) {
-    ESP_PROGSWD *prog = (ESP_PROGSWD *)userData;
-    if (!prog) return -1;
-
-    // Пишем чанк в flash
-    uint8_t ret = prog->stm32fX_write_bank(chunkAddr, (uint8_t *)data, size);
-    if (ret != 0) {
-        DEBUGLOGSWD("hex_write_to_flash_cb: write_bank returned %u at addr 0x%08x\n\r", ret, chunkAddr);
-        return -1;
-    }
-
-    // Обновляем счётчик записанных байт и процент
-    prog->addToFlashPosi(size);
-    prog->updatePercent();
-
-    return 0;
-}
-
 // ===== Реализация updatePercent =====
 void ESP_PROGSWD::updatePercent() {
     if (_flashFileSize > 0) {
@@ -68,7 +47,13 @@ int ESP_PROGSWD::stm32_ChipProgrammMain( String &path)  {
     stm32f4_erase_flash_dap();  // unlock + mass erase
     stm32f4_prog_enable();
   } else {
-    stm32f1_unlock_erase_flash();
+    if (!stm32f1_unlock_erase_flash()) {
+      DEBUGLOGSWD("stm32_ChipProgrammMain: erase timeout\r\n");
+      stm32Fx_halt();
+      stm32Fx_unhalt();
+      stm32Fx_rst();
+      return (int)ERR_ERASE;
+    }
     stm32f1_progEn();
   }
   
@@ -197,6 +182,7 @@ bool ESP_PROGSWD::startFlash(uint32_t offset, String &path, uint32_t chipMemSize
     _flashState = FLASH_INIT;
     _chipMemSize = chipMemSize;
     _isHexFormat = false;
+    _flashInited = false;
     
     // Сохраняем параметры прошивки из конфига чипа
     // pageSize: не больше 1024, не меньше 256; если 0 — ставим 256
@@ -244,9 +230,10 @@ void ESP_PROGSWD::flashStep() {
     switch (_flashState) {
         case FLASH_INIT: {
             if (_isHexFormat) {
-                // HEX-формат: потоковый парсинг с immediate-записью через callback
-                File hexFile = _fs->open(_flashPath, "r");
-                if (!hexFile) {
+                // HEX-формат: открываем файл, парсер идёт кооперативно в FLASH_WRITE
+                // (по одной странице за шаг EERTOS, без блокировки main loop/HTTP).
+                _flashFile = _fs->open(_flashPath, "r");
+                if (!_flashFile) {
                     DEBUGLOGSWD("flashStep: FAILED to open HEX %s\r\n", _flashPath.c_str());
                     _flashError = true;
                     _flashErrorString = "Failed to open HEX file";
@@ -255,74 +242,19 @@ void ESP_PROGSWD::flashStep() {
                     _flashState = FLASH_DONE;
                     break;
                 }
-                
                 // _flashFileSize уже установлен в startFlash() как бинарный размер HEX-файла
                 // (см. hexFileGetBinarySize). Не перезаписываем его hexFile.size()!
                 _flashPosi = 0;
                 _flashStartTime = millis();
-                
-                // Выполняем abort/halt/unlock/erase/progEn перед началом записи
-                uint32_t idcode = stm32Fx_begin();
-                if (idcode == 0) {
-                    DEBUGLOGSWD("flashStep: STM32 not detected (IDCODE=0) — aborting!\r\n");
-                    hexFile.close();
-                    _flashError = true;
-                    _flashErrorString = "STM32 not detected";
-                    _flashErrorStage = "FLASH_INIT";
-                    _flashErrorPercent = 0;
-                    _flashState = FLASH_DONE;
-                    break;
-                }
-                if (idcode != SWD_STM32F103ID) {
-                    DEBUGLOGSWD("flashStep: WARNING unexpected IDCODE 0x%08x (expected 0x%08x), continuing...\r\n", idcode, SWD_STM32F103ID);
-                }
-                stm32Fx_abort_all();
-                stm32Fx_halt();
-                
-                // Выбор алгоритма по семейству чипа
-                if (_chipFamily == "stm32f4") {
-                    DEBUGLOGSWD("flashStep: using F4 algorithm (family=%s)\r\n", _chipFamily.c_str());
-                    stm32f4_erase_flash_dap();
-                    stm32f4_prog_enable();
-                } else {
-                    DEBUGLOGSWD("flashStep: using F1 algorithm (family=%s)\r\n", _chipFamily.c_str());
-                    stm32f1_unlock_erase_flash();
-                    stm32f1_progEn();
-                }
-                
-                // Потоковый парсинг HEX с immediate-записью в flash
-                int32_t parseRet = hexFileParseStreamWrite(hexFile, _flashStart, _chipMemSize, _pageSize, hex_write_to_flash_cb, this);
-                hexFile.close();
-                
-                if (parseRet < 0) {
-                    DEBUGLOGSWD("flashStep: HEX streaming write failed (err=%d)\r\n", parseRet);
-                    _flashError = true;
-                    _flashErrorStage = "FLASH_INIT";
-                    _flashErrorPercent = _percent;
-                    switch (parseRet) {
-                        case -9:  _flashErrorString = "HEX: incorrect file format"; break;
-                        case -10: _flashErrorString = "HEX: file not found"; break;
-                        case -11: _flashErrorString = "HEX: CRC error"; break;
-                        case -12: _flashErrorString = "HEX: memory overflow (exceeds chip size)"; break;
-                        case -13: _flashErrorString = "HEX: non-monotonic address"; break;
-                        case -14: _flashErrorString = "HEX: flash write error"; break;
-                        default:  _flashErrorString = "HEX: error (" + String(parseRet) + ")"; break;
-                    }
-                    _flashState = FLASH_DONE;
-                    break;
-                }
-                
-                // Успешно записали весь HEX — пересчитываем скорость
-                // Используем _flashPosi (реально записанные бинарные байты), а не _flashFileSize
-                _speed = (float)((float)(_flashPosi / (float)(millis() - _flashStartTime)));
-                DEBUGLOGSWD("Done flashing file, it took %i ms speed: %.4f kbs\r\n",
-                    (int)(millis() - _flashStartTime), _speed);
-                
-                stm32Fx_halt();
-                stm32Fx_unhalt();
-                stm32Fx_rst();
-                
-                _flashState = FLASH_DONE;
+                _hexFirstDataLine = true;
+                _hexUpperAddr = 0;
+                _hexPrevAddr = 0;
+                _hexTotalBins = 0;
+                _hexChunkAddr = _flashStart;
+                _hexChunkPos = 0;
+                _hexPendingLen = 0;
+                DEBUGLOGSWD("flashStep: HEX streaming started\r\n");
+                _flashState = FLASH_WRITE;
             } else {
                 // BIN-формат: открываем файл как обычно
                 _flashFile = binFileOpen(*_fs, _flashPath);
@@ -346,12 +278,13 @@ void ESP_PROGSWD::flashStep() {
         
         case FLASH_WRITE: {
             // Выполняем abort/halt/unlock/erase/progEn один раз перед началом записи
-            if (_flashPosi == 0) {
+            if (!_flashInited) {
+                _flashInited = true;
                 // Инициализация SWD и проверка IDCODE
                 uint32_t idcode = stm32Fx_begin();
                 if (idcode == 0) {
                     DEBUGLOGSWD("flashStep: STM32 not detected (IDCODE=0) — aborting!\r\n");
-                    if (!_isHexFormat) binFileClose(_flashFile);
+                    binFileClose(_flashFile);
                     _flashError = true;
                     _flashErrorString = "STM32 not detected";
                     _flashErrorStage = "FLASH_WRITE";
@@ -372,9 +305,143 @@ void ESP_PROGSWD::flashStep() {
                     stm32f4_prog_enable();
                 } else {
                     DEBUGLOGSWD("flashStep: using F1 algorithm (family=%s)\r\n", _chipFamily.c_str());
-                    stm32f1_unlock_erase_flash();
+                    if (!stm32f1_unlock_erase_flash()) {
+                        binFileClose(_flashFile);
+                        _flashError = true;
+                        _flashErrorString = "Erase timeout";
+                        _flashErrorStage = "FLASH_WRITE";
+                        _flashErrorPercent = _percent;
+                        _flashState = FLASH_DONE;
+                        break;
+                    }
                     stm32f1_progEn();
                 }
+            }
+
+            if (_isHexFormat) {
+                bool eofReached = false;
+                bool yielded = false;
+                String hexErrText = "";
+                uint8_t lineBuf[256];
+
+                while (!eofReached && !yielded && hexErrText.length() == 0) {
+                    if (_hexPendingLen > 0) {
+                        uint32_t addr = _hexPendingAddr;
+                        uint8_t len = _hexPendingLen;
+
+                        if (_hexChunkPos > 0 && (_hexChunkAddr + _hexChunkPos) != addr) {
+                            uint8_t wr = stm32_hex_flush_chunk();
+                            if (wr != 0) { hexErrText = "HEX: flash write error"; break; }
+                            yielded = true;
+                            break;
+                        }
+                        if (_hexChunkPos + len > _pageSize) {
+                            uint8_t wr = stm32_hex_flush_chunk();
+                            if (wr != 0) { hexErrText = "HEX: flash write error"; break; }
+                            yielded = true;
+                            break;
+                        }
+                        if (_hexChunkPos == 0) { _hexChunkAddr = addr; }
+                        memcpy(_hexChunkBuf + _hexChunkPos, _hexPendingBuf, len);
+                        _hexChunkPos += len;
+                        _hexPendingLen = 0;
+                        if (_hexChunkPos >= _pageSize) {
+                            uint8_t wr = stm32_hex_flush_chunk();
+                            if (wr != 0) { hexErrText = "HEX: flash write error"; break; }
+                            yielded = true;
+                            break;
+                        }
+                        continue;
+                    }
+
+                    if (!_flashFile.available()) { eofReached = true; break; }
+                    String lineStr = _flashFile.readStringUntil('\n');
+                    lineStr.trim();
+                    if (lineStr.length() == 0) { continue; }
+                    if (lineStr[0] != ':') { continue; }
+
+                    uint16_t pageaddr = 0;
+                    uint8_t chsum = 0;
+                    uint8_t rtype = 0;
+                    uint8_t readedBins = 0;
+                    if (!hexFileLineParser(lineStr, pageaddr, lineBuf, chsum, rtype, readedBins)) {
+                        hexErrText = "HEX: incorrect file format";
+                        break;
+                    }
+                    if (rtype == 0x01) { eofReached = true; break; }
+                    if (rtype == 0x04) {
+                        if (readedBins >= 2) {
+                            _hexUpperAddr = ((uint32_t)lineBuf[0] << 8) | (uint32_t)lineBuf[1];
+                        }
+                        continue;
+                    }
+                    if (rtype == 0x00) {
+                        if (!_hexFirstDataLine && _hexPrevAddr > pageaddr) {
+                            hexErrText = "HEX: non-monotonic address";
+                            break;
+                        }
+                        _hexPrevAddr = pageaddr;
+                        _hexFirstDataLine = false;
+                    }
+                    if (chsum != 0) { hexErrText = "HEX: CRC error"; break; }
+                    uint32_t realAddr = (_hexUpperAddr << 16) | pageaddr;
+                    if (realAddr + readedBins > _flashStart + _chipMemSize) {
+                        hexErrText = "HEX: memory overflow (exceeds chip size)";
+                        break;
+                    }
+                    if (readedBins == 0) { continue; }
+                    _hexTotalBins += readedBins;
+                    memcpy(_hexPendingBuf, lineBuf, readedBins);
+                    _hexPendingLen = readedBins;
+                    _hexPendingAddr = realAddr;
+                }
+
+                if (hexErrText.length() > 0) {
+                    DEBUGLOGSWD("flashStep: HEX failed: %s\r\n", hexErrText.c_str());
+                    binFileClose(_flashFile);
+                    _flashError = true;
+                    _flashErrorString = hexErrText;
+                    _flashErrorStage = "FLASH_WRITE";
+                    _flashErrorPercent = _percent;
+                    _flashState = FLASH_DONE;
+                    break;
+                }
+                if (yielded) {
+                    break;  // Выходим, чтобы EERTOS перепланировал задачу
+                }
+
+                // EOF: проверяем, что данные были, и дописываем последний чанк
+                if (_hexTotalBins == 0) {
+                    binFileClose(_flashFile);
+                    _flashError = true;
+                    _flashErrorString = "HEX: incorrect file format";
+                    _flashErrorStage = "FLASH_WRITE";
+                    _flashErrorPercent = _percent;
+                    _flashState = FLASH_DONE;
+                    break;
+                }
+                if (_hexChunkPos > 0) {
+                    uint8_t wr = stm32_hex_flush_chunk();
+                    if (wr != 0) {
+                        binFileClose(_flashFile);
+                        _flashError = true;
+                        _flashErrorString = "HEX: flash write error";
+                        _flashErrorStage = "FLASH_WRITE";
+                        _flashErrorPercent = _percent;
+                        _flashState = FLASH_DONE;
+                        break;
+                    }
+                }
+
+                binFileClose(_flashFile);
+                _speed = (float)((float)(_flashPosi / (float)(millis() - _flashStartTime)));
+                DEBUGLOGSWD("Done flashing file, it took %i ms speed: %.4f kbs\r\n",
+                    (int)(millis() - _flashStartTime), _speed);
+                stm32Fx_halt();
+                stm32Fx_unhalt();
+                stm32Fx_rst();
+                _flashState = FLASH_DONE;
+                break;
             }
             
           // Пишем буфером _pageSize, но не более 1024 байт за раз
@@ -602,6 +669,28 @@ uint8_t ESP_PROGSWD::stm32_flash_file(uint32_t offset, String &path) {
 	_speed = (float)((float)(file_size / (float)(millis() - millis_start)));
 	DEBUGLOGSWD("Done flashing file, it took %i ms speed: %.4f kbs\r\n", (int)(millis() - millis_start), _speed);
 	return 0;
+}
+
+
+uint8_t ESP_PROGSWD::stm32_hex_flush_chunk() {
+  if (_hexChunkPos == 0) { return 0; }
+  uint8_t ret = stm32fX_write_bank(_hexChunkAddr, _hexChunkBuf, _hexChunkPos);
+  if (ret != 0) {
+    DEBUGLOGSWD("stm32_hex_flush_chunk: write_bank returned %u at addr 0x%08x\r\n", ret, _hexChunkAddr);
+    return ret;
+  }
+  _flashPosi += _hexChunkPos;
+  _hexChunkAddr += _hexChunkPos;
+  _hexChunkPos = 0;
+  if (_flashFileSize > 0) {
+    _percent = (uint8_t)(((float)_flashPosi / (float)_flashFileSize) * 100.0f);
+    progSwd.setUploadPercent(_percent);
+    DEBUGLOGSWD("%i percents \r\n", _percent);
+  }
+#if defined(ESP32)
+  esp_task_wdt_reset();
+#endif
+  return 0;
 }
 
 

@@ -179,6 +179,17 @@ HIL 2026-12-15 (вечер, F103): **исправлен `stm32Fx_unhalt()` — �
 после смены пары chip/project и возврата — повторное скачивание + autoFlash `ok`,
 успешный `flashed ok=true` с `filename=STM32F103C8-F103Test-3.bin` дошёл на сервер,
 `prog_date` обновился, `prog_time=39777` мс. `swd_init` оба раза читает `0x1ba01477`.
+Дополнительно (F103, вечер): **HEX-ветка `flashStep()` переведена на кооперативный
+потоковый парсер** (постранично в FLASH_WRITE, `stm32_hex_flush_chunk()`, промежуточные
+чанки через `stm32fX_write_bank`, `esp_task_wdt_reset()` на страницу) — раньше
+`hexFileParseStreamWrite()` выполнялась целиком в одном шаге EERTOS, main loop/HTTP
+блокировались, `async_tcp` ловил `Task watchdog`. HIL: `STM32F103C8-F103Test-1.hex`
+(104 392 Б текст / 37 084 Б бинарь) — 100%, 40 с, 0.93 КБ/с, `prog_status=ok`, HTTP/прогресс
+отвечают. `stm32f1_unlock_erase_flash()` теперь возвращает `bool` и при таймауте 2 с
+даёт ошибку `Erase timeout` (FLASH_INIT/FLASH_WRITE, `ERR_ERASE` в legacy-пути).
+Периодический autoFlash (без ручного `/progclient/check`): после смены пары и возврата
+check сработал через 58 с, download → flash → `idle` за 100.7 с, `flashed ok=true`
+и `downloaded` дошли, `prog_date` обновился (`prog_time=39623` мс).
 
 # submodule_rpico — программатор RP2040 SWD
 
@@ -520,24 +531,12 @@ engine-часть в `submodule_isp_engine.cpp`.
 # Ограничения и известные проблемы
 
 - OPEN-9: Отладочные команды программатора (`flash`, `flash2`, `stm32`, `swdf`, `avr`) в текущем коде отсутствуют — удалены при разделении на слои; терминальная команда программатора не регистрируется. Планируется `isp`/`swd` (см. план терминальных команд).
-- SWD: HEX-ветка `flashStep()` вызывает `hexFileParseStreamWrite()` без периодического
-  `esp_task_wdt_reset()` (в отличие от BIN-цикла); на F103 `.hex` 104 КБ это даёт минуты
-  прошивки и `Task watchdog` reset ESP32 (HTTP/прогресс зависают). Нужно сбрасывать WDT
-  в HEX-потоке/колбэке и проверить скорость; для F103 предпочтителен `.bin`.
-- **SWD: молчаливый таймаут mass-erase (`stm32f1_unlock_erase_flash()`).** Цикл ожидания
-  `stm32f1_flash_busy()` при `millis() - timeout > 2000` делает `return;` без ошибки, после
-  чего `flashStep()` продолжает unlock/erase/write на незавершённом стирании. Наблюдение
-  HIL 2026-12-15: `1 1 0 Write Register: 0x40022004 : 0x45670123` (KEY1) и далее все
-  транзакции `0 0 0` / `write_bank returned 1 at addr 0x08000000`. Нужно возвращать
-  `bool` из `stm32f1_unlock_erase_flash()` и прерывать прошивку с явной ошибкой
-  `erase timeout` (не проверено на железе: цель F103 после этого перестала отвечать по AP).
 - **SWD (стенд F103, 2026-12-15): «AP недоступен» — ложная тревога, исправлено.**
   `DP_RDBUFF` после posted AP-записи штатно получает один WAIT и проходит на ретрае; ошибкой
   была реакция `swd_recover_line()` (line reset) на WAIT в `123e0e3` и debug-принт на
   каждый WAIT. После выделения WAIT в отдельную ветку и исправления `stm32Fx_unhalt()`
-  F103 прошивается и запускается (см. HIL выше). `stm32f1_unlock_erase_flash()` при
-  таймауте по-прежнему молча возвращает управление — дефект остаётся.
-  Для будущих HIL полезно завести `SWD_RST_PIN` по аналогии с RP2040.
+  F103 прошивается и запускается (см. HIL выше). HEX-WDT и таймаут масс-стирания также
+  исправлены. Для будущих HIL полезно завести `SWD_RST_PIN` по аналогии с RP2040.
 
 # Терминальные команды
 

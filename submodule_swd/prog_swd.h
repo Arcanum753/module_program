@@ -117,6 +117,7 @@ public:
     uint8_t stm32fX_write_bank(uint32_t addr, uint8_t buffer[], uint32_t size) ;
     bool stm32Fx_write_flash_32bit(uint32_t address, uint32_t value, bool muted = 1) ;
     bool stm32Fx_write_flash_16bit(uint32_t address, uint32_t value, bool muted = 1);
+    uint8_t stm32_hex_flush_chunk();
 
     /*_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-*/
     bool stm32f4_flash_busy(void);
@@ -134,7 +135,7 @@ public:
     void stm32f1_clear_eop(uint32_t bank_offset);
     bool stm32f1_flash_busy(void);
     void stm32f1_flash_unlock(uint32_t bank_offset = 0);
-    void stm32f1_unlock_erase_flash();
+    bool stm32f1_unlock_erase_flash();
 
 protected:
     uint32_t          _offset = 0;
@@ -166,6 +167,19 @@ protected:
     uint32_t         _cswValue = 0xa2000002;  // значение CSW (из конфига чипа)
     uint32_t         _flashStart = 0x08000000;  // стартовый адрес flash (из конфига чипа)
     bool             _isHexFormat = false;  // true если прошиваем HEX-файл
+    bool             _flashInited = false;  // SWD/erase/progEn уже выполнены
+
+    // Кооперативный потоковый парсер Intel HEX (по странице за шаг flashStep)
+    bool             _hexFirstDataLine = true;
+    uint32_t         _hexUpperAddr = 0;
+    uint16_t         _hexPrevAddr = 0;
+    uint32_t         _hexTotalBins = 0;
+    uint32_t         _hexChunkAddr = 0;
+    uint32_t         _hexChunkPos = 0;
+    uint8_t          _hexChunkBuf[1024];
+    uint8_t          _hexPendingBuf[256];
+    uint8_t          _hexPendingLen = 0;
+    uint32_t         _hexPendingAddr = 0;
 
     // Семейство чипа (stm32f1, stm32f4 и т.д.) — для выбора алгоритма прошивки
     String           _chipFamily = "stm32f1";
