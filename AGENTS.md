@@ -556,8 +556,10 @@ engine-часть в `submodule_isp_engine.cpp`.
 - HIL-стенд (уровень 5): реальный ATmega328P/STM32F103, прошивка эталонного HEX,
   верификация, чтение fuses/IDCODE, проверка `CHIP_MISMATCH` (см. `../../TESTING.md`).
 - HIL 2026-12-15 (программаторы в `module_progclient`): STM32F411 `.bin` v2 — `ok`
-  (48.2 с, 0.43 КБ/с); STM32F103C8 `.bin` v2 — `ok`, `.hex` — долго + `Task watchdog`
-  reset (дефект); ATmega328P `.bin/.hex` v3–v5 — `ok`; RP2040 `.bin` v1–v2 — `ok` (~6 с).
+  (48.2 с, 0.43 КБ/с; повторно 34 с, 0.59 КБ/с, `DHCSR=0x03010000`); STM32F103C8 `.bin`
+  v2/v3 — `ok`, `.hex` исправлен (кооперативный парсер: 40 с, 0.93 КБ/с, без WDT);
+  ATmega328P `.bin/.hex` v3–v5 — `ok` (v5: 3.5 с, периодический autoFlash 58.5/49.3 с);
+  RP2040 `.bin` v1–v2 — `ok` (~6 с).
 - RP2040 (HIL): Pico, прошивка `pico_100ms.bin`/`pico_500ms.bin`/`pico_1s.bin`/`pico_2s.bin`
   из `hex_bin/`, проверка мигания LED GPIO25 и статуса `ok` в списке файлов.
   **Пройдено 2026-11-20:** все 4 прошивки прошиты и подтверждены пользователем
