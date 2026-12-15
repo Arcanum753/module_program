@@ -147,6 +147,17 @@ IDCODE, mass-erase + program + reset. Обёртка над `ESP_PROGSWD swdprog
 - STM32F1 (протестировано)
 - STM32F4 (протестировано)
 
+Восстановление SWD: `swd_recover_line()` выполняет line reset и очищает sticky-ошибки
+DP (`DP_ABORT=0x1e`) в ветках ошибок `swd_transfer()` и `swd_transfer16()`. Без этого
+после сбоя чтения `DP_RDBUFF` (WAIT/FAULT/ошибка паритета) все последующие AP-транзакции
+остаются рассинхронизированными и идут как отказ (`0 0 0`), что на F4 проявлялось как
+`Flash write error at 0x08000000` / `HEX: flash write error` сразу на первом слове.
+
+HIL 2026-12-15: STM32F411 (`STM32F411-F411Test-2.bin`, 20 040 Б) прошит через `/prog/flash`
+с `prog_status=ok`, `lastInstalledVersion=2`, 48 179 мс, 0.43 КБ/с; STM32F103C8 `.bin`
+(37 084 Б) прошит (`prog_status=ok`), `.hex` 104 КБ прошивался минуты с `Task watchdog`
+reset (см. известные проблемы).
+
 # submodule_rpico — программатор RP2040 SWD
 
 **Каталог:** `src/module_program/submodule_rpico/` · **Класс:** `Class_SubRpico : public Class_ProgBase` · **Объект:** `progRpico`
@@ -487,6 +498,10 @@ engine-часть в `submodule_isp_engine.cpp`.
 # Ограничения и известные проблемы
 
 - OPEN-9: Отладочные команды программатора (`flash`, `flash2`, `stm32`, `swdf`, `avr`) в текущем коде отсутствуют — удалены при разделении на слои; терминальная команда программатора не регистрируется. Планируется `isp`/`swd` (см. план терминальных команд).
+- SWD: HEX-ветка `flashStep()` вызывает `hexFileParseStreamWrite()` без периодического
+  `esp_task_wdt_reset()` (в отличие от BIN-цикла); на F103 `.hex` 104 КБ это даёт минуты
+  прошивки и `Task watchdog` reset ESP32 (HTTP/прогресс зависают). Нужно сбрасывать WDT
+  в HEX-потоке/колбэке и проверить скорость; для F103 предпочтителен `.bin`.
 
 # Терминальные команды
 
@@ -499,6 +514,9 @@ engine-часть в `submodule_isp_engine.cpp`.
   JSON-базах (см. `../../TESTING.md`).
 - HIL-стенд (уровень 5): реальный ATmega328P/STM32F103, прошивка эталонного HEX,
   верификация, чтение fuses/IDCODE, проверка `CHIP_MISMATCH` (см. `../../TESTING.md`).
+- HIL 2026-12-15 (программаторы в `module_progclient`): STM32F411 `.bin` v2 — `ok`
+  (48.2 с, 0.43 КБ/с); STM32F103C8 `.bin` v2 — `ok`, `.hex` — долго + `Task watchdog`
+  reset (дефект); ATmega328P `.bin/.hex` v3–v5 — `ok`; RP2040 `.bin` v1–v2 — `ok` (~6 с).
 - RP2040 (HIL): Pico, прошивка `pico_100ms.bin`/`pico_500ms.bin`/`pico_1s.bin`/`pico_2s.bin`
   из `hex_bin/`, проверка мигания LED GPIO25 и статуса `ok` в списке файлов.
   **Пройдено 2026-11-20:** все 4 прошивки прошиты и подтверждены пользователем

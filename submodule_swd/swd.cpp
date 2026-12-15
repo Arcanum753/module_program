@@ -134,6 +134,24 @@ bool swd_AP_Read_once(unsigned addr, uint32_t &data) {
   return swd_transfer(addr, 1, 1, data);
 }
 
+// Восстановление линии SWD после WAIT/FAULT/ошибки паритета:
+// без line reset все последующие транзакции остаются рассинхронизированными.
+static void swd_recover_line() {
+  swd_write(0xffffffff, 32);
+  swd_write(0xffffffff, 32);
+  swd_write(0xe79e, 16);
+  swd_write(0xffffffff, 32);
+  swd_write(0xffffffff, 32);
+  swd_write(0, 32);
+  swd_write(0, 32);
+  // Очистка sticky-ошибок DP (DP_ABORT = 0x1e)
+  swd_write(0x81, 8);
+  swd_read(3);
+  swd_write(0x1e, 32);
+  swd_write(swd_calculate_parity(0x1e), 1);
+  swd_write(0, 1);
+}
+
 // port , ap = 1, ad = 0, read 1 write 0
 bool swd_transfer(unsigned port_address, bool APorDP, bool RorW, uint32_t &data)  {
   bool parity = APorDP ^ RorW ^ ((port_address >> 2) & 1) ^ ((port_address >> 3) & 1);
@@ -154,7 +172,7 @@ bool swd_transfer(unsigned port_address, bool APorDP, bool RorW, uint32_t &data)
       return true;
     }
   }
-  swd_write(0, 32);
+  swd_recover_line();
   return false;
 }
 
@@ -319,7 +337,7 @@ bool swd_transfer16(unsigned port_address, bool APorDP, bool RorW, uint16_t &dat
       return true;
     }
   }
-   swd_write(0, 32);
+  swd_recover_line();
   return false;
 }
 // write is 0  // DP is 0  // 16 bit data
