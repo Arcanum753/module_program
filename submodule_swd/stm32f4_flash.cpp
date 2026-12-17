@@ -139,6 +139,35 @@ void ESP_PROGSWD::stm32f4_mass_erase() {
   DEBUGLOGSWD("stm32f4_mass_erase: completed\r\n");
 }
 
+// Запуск mass erase без ожидания завершения (для кооперативного flashStep).
+bool ESP_PROGSWD::stm32f4_mass_erase_start() {
+  DEBUGLOGSWD("stm32f4_mass_erase_start\r\n");
+
+  // Ожидаем готовность
+  if (!stm32f4_wait_busy(5000)) {
+    DEBUGLOGSWD("stm32f4_mass_erase_start: busy timeout before erase\r\n");
+    return false;
+  }
+
+  // Устанавливаем MER (mass erase)
+  uint32_t cr = stm32f_read_register(FLASH_CR_F4);
+  cr &= ~(FLASH_CR_SER_F4 | FLASH_CR_SNB_F4 | FLASH_CR_PSIZE_F4);  // очищаем SER, PSIZE
+  cr |= FLASH_CR_MER_F4 | FLASH_CR_PSIZE_32_F4;                    // mass erase + 32-bit word size
+  stm32Fx_write_register(FLASH_CR_F4, cr, 0);
+
+  // Запускаем стирание
+  cr |= FLASH_CR_STRT_F4;
+  stm32Fx_write_register(FLASH_CR_F4, cr, 0);
+  return true;
+}
+
+// Завершение mass erase (сброс MER после того, как BSY снят).
+void ESP_PROGSWD::stm32f4_mass_erase_finish() {
+  uint32_t cr = stm32f_read_register(FLASH_CR_F4);
+  cr &= ~FLASH_CR_MER_F4;
+  stm32Fx_write_register(FLASH_CR_F4, cr, 0);
+}
+
 // Полная процедура стирания STM32F4 (разблокировка + mass erase)
 void ESP_PROGSWD::stm32f4_erase_flash_dap() {
   DEBUGLOGSWD(__FUNCTION__); DEBUGLOGSWD("\r\n");

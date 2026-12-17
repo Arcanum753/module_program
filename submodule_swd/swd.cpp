@@ -155,10 +155,15 @@ static void swd_recover_line() {
   swd_write(0, 32);
   // Очистка sticky-ошибок DP (DP_ABORT = 0x1e)
   swd_write(0x81, 8);
-  swd_read(3);
-  swd_write(0x1e, 32);
-  swd_write(swd_calculate_parity(0x1e), 1);
-  swd_write(0, 1);
+  uint8_t ack = swd_read(3);
+  if (ack == 1) {
+    swd_write(0x1e, 32);
+    swd_write(swd_calculate_parity(0x1e), 1);
+    swd_write(0, 1);
+  } else {
+    // Без ACK=OK данные не отправляем, иначе срываем протокол (ack=7 навсегда)
+    swd_write(0, 32);
+  }
 }
 
 // port , ap = 1, ad = 0, read 1 write 0

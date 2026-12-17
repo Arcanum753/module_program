@@ -182,13 +182,15 @@ bool ESP_PROGSWD::startFlash(uint32_t offset, String &path, uint32_t chipMemSize
     _flashState = FLASH_INIT;
     _chipMemSize = chipMemSize;
     _isHexFormat = false;
-    _flashInited = false;
+    _eraseStartMs = 0;
+    _eraseTimeoutMs = 0;
     
     // Сохраняем параметры прошивки из конфига чипа
-    // pageSize: не больше 1024, не меньше 256; если 0 — ставим 256
+    // pageSize ограничиваем SWD_FLASH_CHUNK_MAX: один шаг EERTOS идёт под
+    // systemLock, и большой блок блокирует веб-задачи (см. prog_swd.h).
     _pageSize = pageSize;
-    if (_pageSize == 0 || _pageSize > 1024) {
-        _pageSize = (_pageSize > 1024) ? 1024 : 256;
+    if (_pageSize == 0 || _pageSize > SWD_FLASH_CHUNK_MAX) {
+        _pageSize = SWD_FLASH_CHUNK_MAX;
     }
     _wordSize = wordSize;
     _cswValue = cswValue;
@@ -254,7 +256,7 @@ void ESP_PROGSWD::flashStep() {
                 _hexChunkPos = 0;
                 _hexPendingLen = 0;
                 DEBUGLOGSWD("flashStep: HEX streaming started\r\n");
-                _flashState = FLASH_WRITE;
+                _flashState = FLASH_ERASE_START;
             } else {
                 // BIN-формат: открываем файл как обычно
                 _flashFile = binFileOpen(*_fs, _flashPath);
@@ -271,53 +273,87 @@ void ESP_PROGSWD::flashStep() {
                 _flashPosi = 0;
                 _flashStartTime = millis();
                 DEBUGLOGSWD("Going to write %i bytes to flash\r\n", _flashFileSize);
-                _flashState = FLASH_WRITE;
+                _flashState = FLASH_ERASE_START;
             }
             break;
         }
-        
-        case FLASH_WRITE: {
-            // Выполняем abort/halt/unlock/erase/progEn один раз перед началом записи
-            if (!_flashInited) {
-                _flashInited = true;
-                // Инициализация SWD и проверка IDCODE
-                uint32_t idcode = stm32Fx_begin();
-                if (idcode == 0) {
-                    DEBUGLOGSWD("flashStep: STM32 not detected (IDCODE=0) — aborting!\r\n");
+
+        case FLASH_ERASE_START: {
+            // Инициализация SWD, сброс цели и запуск mass erase.
+            // Ожидание BSY выполняется отдельными шагами в FLASH_ERASE_WAIT,
+            // чтобы не держать systemLock несколько секунд (иначе переполняется
+            // очередь событий AsyncTCP и веб-задачи встают в deadlock).
+            uint32_t idcode = stm32Fx_begin();
+            if (idcode == 0) {
+                DEBUGLOGSWD("flashStep: STM32 not detected (IDCODE=0) — aborting!\r\n");
+                binFileClose(_flashFile);
+                _flashError = true;
+                _flashErrorString = "STM32 not detected";
+                _flashErrorStage = "FLASH_WRITE";
+                _flashErrorPercent = 0;
+                _flashState = FLASH_DONE;
+                break;
+            }
+            if (idcode != SWD_STM32F103ID) {
+                DEBUGLOGSWD("flashStep: WARNING unexpected IDCODE 0x%08x (expected 0x%08x), continuing...\r\n", idcode, SWD_STM32F103ID);
+            }
+            stm32Fx_abort_all();
+            // Сброс цели до начала операций: после прерванного программирования
+            // (например, WDT-сброса ESP32) контроллер flash/AP может оставаться
+            // в ошибочном состоянии, и первое же обращение к FLASH_KEYR даёт FAULT.
+            stm32Fx_rst();
+            delay(5);
+            stm32Fx_halt();
+
+            if (_chipFamily == "stm32f4") {
+                DEBUGLOGSWD("flashStep: using F4 algorithm (family=%s)\r\n", _chipFamily.c_str());
+                stm32f4_flash_unlock_dap();
+                if (!stm32f4_mass_erase_start()) {
                     binFileClose(_flashFile);
                     _flashError = true;
-                    _flashErrorString = "STM32 not detected";
+                    _flashErrorString = "Erase timeout";
                     _flashErrorStage = "FLASH_WRITE";
-                    _flashErrorPercent = 0;
+                    _flashErrorPercent = _percent;
                     _flashState = FLASH_DONE;
                     break;
                 }
-                if (idcode != SWD_STM32F103ID) {
-                    DEBUGLOGSWD("flashStep: WARNING unexpected IDCODE 0x%08x (expected 0x%08x), continuing...\r\n", idcode, SWD_STM32F103ID);
-                }
-                stm32Fx_abort_all();
-                stm32Fx_halt();
-                
-                // Выбор алгоритма по семейству чипа
-                if (_chipFamily == "stm32f4") {
-                    DEBUGLOGSWD("flashStep: using F4 algorithm (family=%s)\r\n", _chipFamily.c_str());
-                    stm32f4_erase_flash_dap();  // unlock + mass erase
-                    stm32f4_prog_enable();
-                } else {
-                    DEBUGLOGSWD("flashStep: using F1 algorithm (family=%s)\r\n", _chipFamily.c_str());
-                    if (!stm32f1_unlock_erase_flash()) {
-                        binFileClose(_flashFile);
-                        _flashError = true;
-                        _flashErrorString = "Erase timeout";
-                        _flashErrorStage = "FLASH_WRITE";
-                        _flashErrorPercent = _percent;
-                        _flashState = FLASH_DONE;
-                        break;
-                    }
-                    stm32f1_progEn();
-                }
+                _eraseTimeoutMs = 30000;
+            } else {
+                DEBUGLOGSWD("flashStep: using F1 algorithm (family=%s)\r\n", _chipFamily.c_str());
+                stm32f1_erase_start();
+                _eraseTimeoutMs = 2000;
             }
+            _eraseStartMs = millis();
+            _flashState = FLASH_ERASE_WAIT;
+            break;
+        }
 
+        case FLASH_ERASE_WAIT: {
+            bool busy = (_chipFamily == "stm32f4") ? stm32f4_flash_busy() : stm32f1_flash_busy();
+            if (busy) {
+                if (millis() - _eraseStartMs > _eraseTimeoutMs) {
+                    DEBUGLOGSWD("flashStep: erase timeout\r\n");
+                    binFileClose(_flashFile);
+                    _flashError = true;
+                    _flashErrorString = "Erase timeout";
+                    _flashErrorStage = "FLASH_WRITE";
+                    _flashErrorPercent = _percent;
+                    _flashState = FLASH_DONE;
+                }
+                break;  // ждём следующий шаг EERTOS
+            }
+            if (_chipFamily == "stm32f4") {
+                stm32f4_mass_erase_finish();
+                stm32f4_prog_enable();
+            } else {
+                stm32f1_progEn();
+            }
+            DEBUGLOGSWD("flashStep: erase completed\r\n");
+            _flashState = FLASH_WRITE;
+            break;
+        }
+
+        case FLASH_WRITE: {
             if (_isHexFormat) {
                 bool eofReached = false;
                 bool yielded = false;
@@ -562,8 +598,9 @@ void ESP_PROGSWD::stm32Fx_write_register(uint32_t address, uint32_t value, bool 
 void ESP_PROGSWD::stm32Fx_halt() {
   swd_AP_Write(AP_CSW, _cswValue);
   swd_AP_Write(AP_TAR, 0xe000edf0);
-  uint32_t retry = AP_TIMES;
-  while (retry--){    swd_AP_Write(AP_DRW, SWD_HALT);  }
+  for (uint32_t retry = 0; retry < 3; retry++) {
+    if (swd_AP_Write(AP_DRW, SWD_HALT)) { break; }
+  }
 }
 // work
 void ESP_PROGSWD::stm32Fx_unhalt() {
@@ -588,6 +625,15 @@ uint32_t ESP_PROGSWD::stm32Fx_begin()  {
 void ESP_PROGSWD::stm32Fx_abort_all()  {
   stm32Fx_write_port(0, DP_ABORT,    0x1e, 0);
   stm32Fx_write_port(0, DP_CTRLSTAT, 0x50000000, 0);
+  // Ждём подтверждения включения питания отладочного и системного доменов DP.
+  // Без ожидания первый же AP-доступ после сброса/перезагрузки ESP32 может
+  // завершиться Bus Fault (STICKYERR), и дальнейшие чтения вернут ACK=FAULT.
+  uint32_t stat = 0;
+  uint32_t t0 = millis();
+  while (millis() - t0 < 50) {
+    if (swd_DP_Read(DP_CTRLSTAT, stat) && ((stat & 0xA0000000UL) == 0xA0000000UL)) { break; }
+    delayMicroseconds(100);
+  }
 }
 
 

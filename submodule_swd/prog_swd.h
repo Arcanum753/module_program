@@ -14,8 +14,14 @@
 
 
 // Размер буфера для записи в flash теперь вычисляется динамически из _pageSize
-// (макс 1024 байт) через startFlash(). Здесь оставлено как константа для fallback.
+// через startFlash(). Здесь оставлено как константа для fallback.
 #define WRITE_BUF_SIZE_DEFAULT  256
+
+// Максимальный размер блока записи за один шаг EERTOS. Шаг выполняется под
+// systemLock, поэтому длинный блок (1024 Б ≈ 1.5 с) блокирует web/AsyncTCP:
+// очередь событий AsyncTCP переполняется и tcpip-поток встаёт в xQueueSend.
+// 64 Б ≈ 0.1 с — достаточно, чтобы веб-запросы успевали обслуживаться.
+#define SWD_FLASH_CHUNK_MAX     64
 
 // AD AD
 #define AP_TIMES  50
@@ -61,7 +67,7 @@
 
 
 // Конечный автомат прошивки STM32 (для EERTOS-кооперативной работы)
-enum FlashState { FLASH_IDLE = 0, FLASH_INIT, FLASH_WRITE, FLASH_DONE };
+enum FlashState { FLASH_IDLE = 0, FLASH_INIT, FLASH_ERASE_START, FLASH_ERASE_WAIT, FLASH_WRITE, FLASH_DONE };
 
 // Конечный автомат проверки чипа (для EERTOS-кооперативной работы)
 enum ChipCheckState { CHIP_IDLE = 0, CHIP_INIT, CHIP_PROBE, CHIP_DONE };
@@ -128,6 +134,8 @@ public:
     void stm32f4_prog_disable();
     void stm32f4_erase_sector(uint8_t sector_num);
     void stm32f4_mass_erase();
+    bool stm32f4_mass_erase_start();
+    void stm32f4_mass_erase_finish();
     /*_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-_-*/
 
     void stm32f1_progEn (void) ;
@@ -136,6 +144,7 @@ public:
     bool stm32f1_flash_busy(void);
     void stm32f1_flash_unlock(uint32_t bank_offset = 0);
     bool stm32f1_unlock_erase_flash();
+    bool stm32f1_erase_start();
 
 protected:
     uint32_t          _offset = 0;
@@ -167,7 +176,8 @@ protected:
     uint32_t         _cswValue = 0xa2000002;  // значение CSW (из конфига чипа)
     uint32_t         _flashStart = 0x08000000;  // стартовый адрес flash (из конфига чипа)
     bool             _isHexFormat = false;  // true если прошиваем HEX-файл
-    bool             _flashInited = false;  // SWD/erase/progEn уже выполнены
+    uint32_t         _eraseStartMs = 0;     // время старта стирания (для кооперативного ожидания)
+    uint32_t         _eraseTimeoutMs = 0;   // таймаут стирания (F4 — 30 с, F1 — 2 с)
 
     // Кооперативный потоковый парсер Intel HEX (по странице за шаг flashStep)
     bool             _hexFirstDataLine = true;

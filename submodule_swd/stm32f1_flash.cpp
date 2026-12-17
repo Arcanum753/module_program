@@ -30,6 +30,17 @@ void ESP_PROGSWD::stm32f1_flash_unlock(uint32_t bank_offset) {
   stm32Fx_write_register(FLASH_KEYR + bank_offset, KEY2, 0 ); // base + 0x04
 }
 
+// Запуск mass erase STM32F1 без ожидания завершения (для кооперативного flashStep).
+bool ESP_PROGSWD::stm32f1_erase_start() {
+  DEBUGLOGSWD("stm32f1_erase_start\r\n");
+
+  stm32f1_flash_unlock(FLASH_BANK1_OFFSET);
+  // commands to erase flash mem
+  stm32Fx_write_register(FLASH_CR + FLASH_BANK1_OFFSET, FLASH_CR_MER  , 0);
+  stm32Fx_write_register(FLASH_CR + FLASH_BANK1_OFFSET, FLASH_CR_STRT | FLASH_CR_MER , 0);
+  return true;
+}
+
 // stm32F1xxx
 bool ESP_PROGSWD::stm32f1_unlock_erase_flash() {
   DEBUGLOGSWD(__FUNCTION__);	DEBUGLOGSWD("\r\n");
