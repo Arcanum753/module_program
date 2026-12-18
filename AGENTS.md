@@ -154,80 +154,6 @@ sticky-ошибки DP (`DP_ABORT=0x1e`) в ветках ошибок `swd_trans
 запрос успешен), его нужно просто повторить (`swd_write(0, 32)` и `return false` без
 `line reset`): line reset на WAIT переводил цель в нерабочее состояние (`ack=7` навсегда).
 
-HIL 2026-12-15 (вторая сессия, исправлено): **повторная инициализация SWD-пина ломала обмен.**
-`swd_gpio_init()` переводит `SWDPIN_DATA` в `INPUT_PULLUP`, но не сбрасывал `turn_state`.
-Второй `swd_init()` (в `flashStep` → `stm32Fx_begin`) видел `turn_state=1` («линия уже
-выход»), `swd_write()` не вызывал `swd_turn(1)` — данные не выдавались на линию, IDCODE
-читался «мусорным» (`0x079905ae`, `0x647b2fe4`), а все AP-записи шли как `0 0 0`.
-Исправлено: `turn_state = 0;` в начале `swd_gpio_init()`. Дополнительно `swd_init()`
-инициализирует `idcode = 0` и возвращает 0 при неудачном чтении (раньше возвращалось
-неинициализированное значение стека, из-за чего `flashByPath` уходил в ветку
-`Chip '<name>' not found in swd_cfg.json (IDCODE=0x...)` вместо `Chip offline`).
-Лог после фикса: `swd_init` → `idcode: 1ba01477` (дважды), `1 DP Write ...` вместо `0 ...`.
-
-HIL 2026-12-15: STM32F411 (`STM32F411-F411Test-2.bin`, 20 040 Б) прошит через `/prog/flash`
-с `prog_status=ok`, `lastInstalledVersion=2`, 48 179 мс, 0.43 КБ/с; STM32F103C8 `.bin`
-(37 084 Б) прошит (`prog_status=ok`), `.hex` 104 КБ прошивался минуты с `Task watchdog`
-reset (см. известные проблемы).
-
-HIL 2026-12-15 (вечер, F103): **исправлен `stm32Fx_unhalt()` — писал `SWD_UNHALT` в
-`DEMCR` (0xe000edfc) вместо `DHCSR` (0xe000edf0).** Из-за этого `C_HALT` не снимался и
-после `SYSRESETREQ` ядро оставалось в halt («выполнение кода зависает»). После исправления
-`DHCSR` после reset читается как `0x03010000` (`S_HALT=0`). Также убран debug-принт на
-каждый WAIT (он заливал serial и замедлял прошивку в ~5 раз: 625 КБ лога на 71%).
-Проверено: `/prog/flash` F103 `.bin` v3 — 100%, `prog_status=ok`, ~39 с, 0.94–0.96 КБ/с;
-после смены пары chip/project и возврата — повторное скачивание + autoFlash `ok`,
-успешный `flashed ok=true` с `filename=STM32F103C8-F103Test-3.bin` дошёл на сервер,
-`prog_date` обновился, `prog_time=39777` мс. `swd_init` оба раза читает `0x1ba01477`.
-Дополнительно (F103, вечер): **HEX-ветка `flashStep()` переведена на кооперативный
-потоковый парсер** (постранично в FLASH_WRITE, `stm32_hex_flush_chunk()`, промежуточные
-чанки через `stm32fX_write_bank`, `esp_task_wdt_reset()` на страницу) — раньше
-`hexFileParseStreamWrite()` выполнялась целиком в одном шаге EERTOS, main loop/HTTP
-блокировались, `async_tcp` ловил `Task watchdog`. HIL: `STM32F103C8-F103Test-1.hex`
-(104 392 Б текст / 37 084 Б бинарь) — 100%, 40 с, 0.93 КБ/с, `prog_status=ok`, HTTP/прогресс
-отвечают. `stm32f1_unlock_erase_flash()` теперь возвращает `bool` и при таймауте 2 с
-даёт ошибку `Erase timeout` (FLASH_INIT/FLASH_WRITE, `ERR_ERASE` в legacy-пути).
-Периодический autoFlash (без ручного `/progclient/check`): после смены пары и возврата
-check сработал через 58 с, download → flash → `idle` за 100.7 с, `flashed ok=true`
-и `downloaded` дошли, `prog_date` обновился (`prog_time=39623` мс).
-HIL F411 (устройство на COM4, DHCP `192.168.88.114`, прошивка ESP32 `0.009.20261215_2334.0141`):
-`/prog/flash` `STM32F411-F411Test-2.bin` — 34 с, 0.59 КБ/с, `prog_status=ok`,
-после reset в лог выводится `post-reset DHCSR=0x03010000` (`S_HALT=0`, unhalt корректен);
-периодический autoFlash — check через 60 с, download → flash → `idle` за 99 с,
-`downloaded` и `flashed ok=true` с `filename=STM32F411-F411Test-2.bin` дошли,
-`prog_date` обновился (`prog_time=34684` мс).
-HIL F411 HEX (2026-12-15, продолжение): `STM32F411-F411Test-1.hex` (56 459 Б) загружен
-в FS через `POST /fs/upload` и прошит `/prog/flash` — 100 %, 35.9 с, 0.57 КБ/с,
-`prog_status=ok`, `prog_time=35891` мс, `post-reset DHCSR=0x03010000`; бинарный
-эквивалент совпадает с v2 `.bin` (20 040 Б, MD5 `e479736b69a1e5f13b9dc690ef9e7597`).
-HIL F103 (2026-12-16): `GET /prog/chipstatus` исправлен — поле `chipstatus` и результат
-`onChipCheckComplete`: `checking` на время EERTOS-проверки, затем (в пределах
-`CHIP_STATUS_TIMEOUT`) `connected`/`disconnected` + `chipid|0x...|0`; `busy` при
-прошивке. Проверено на F103: `chipstatus|connected|div`, `chipid|0x1ba01477|div`.
-Искусственный `Erase timeout`: временный хук `SWD_ERASE_TIMEOUT_TEST` в
-`stm32f1_flash_busy()` (удалён после теста, в релиз не входит); `/prog/flash` —
-`200 ok`, затем `progStatus|error`, `progError|Erase timeout`, `stage=FLASH_WRITE`,
-`percent=0`, `prog_time=3239` мс; цель отпущена. После удаления хука чистая прошивка
-`0.011.20261216_0012.0145`: штатная прошивка v3 `.bin` — 39.7 с, 0.96 КБ/с,
-`prog_status=ok`, `DHCSR=0x03010000`.
-HIL 2026-12-17 (STM32F411 через `module_progclient`, env `esp32-swd-progclient`, COM4,
-`192.168.88.114`, прошивка ESP32 `0.013.20261217_2340.0174`): **устранён deadlock
-systemLock/AsyncTCP при прошивке**. Симптом: `task_wdt` (`async_tcp`) на 5–50 % прошивки →
-сброс ESP32 → цель в ошибочном состоянии SWD (`ack=4/7`, `Flash write error at address
-0x08000000`) до сброса/перезагрузки STM32; ручной `/prog/flash` и клиентская прошивка
-после сброса цели проходили. Причина: `flashStep()` выполнялся под `systemLock`
-(блок записи 1024 Б ≈ 1.5 с и mass erase ≈ 3 с), веб-запрос (`/progclient/status` от
-открытой страницы) в `async_tcp` ждал `systemLock`, очередь событий AsyncTCP (32)
-переполнялась, lwIP tcpip-поток вставал в `xQueueSend(..., portMAX_DELAY)`, а затем
-`request->send()` → `tcpip_api_call()` бесконечно ждал tcpip-поток. Исправлено:
-`SWD_FLASH_CHUNK_MAX=64` (шаг ~0.1 с), кооперативное ожидание BSY (`FLASH_ERASE_START`/
-`FLASH_ERASE_WAIT`, `stm32f4_mass_erase_start/finish`, `stm32f1_erase_start`), `stm32Fx_rst()`
-перед началом операций (лечит цель после прерывания), ожидание power-up ACK DP в
-`stm32Fx_abort_all()`, `stm32Fx_halt()` — 3 попытки с выходом по успеху, проверка ACK в
-`swd_recover_line()` перед отправкой данных `DP_ABORT`. HIL: два цикла подряд через сервер
-(v8/v9, тот же `.bin` 20 372 Б) при активном опросе `/progclient/status`: 100 % за ~36.5 с,
-`prog_status=ok`, `state=idle`, `installed`, без `task_wdt`. Сборки: `esp32-swd-progclient`,
-`esp32-swd` — SUCCESS.
 
 # submodule_rpico — программатор RP2040 SWD
 
@@ -287,7 +213,7 @@ RST (RUN) опционален: если задан `RPICO_RST_PIN` (в env `esp
 -D RPICO_SWD_DELAY=2  # мкс на полутакт; 2 проверено на HIL (~2.4 КБ/с)
 ```
 
-### Особенности RP2040 (SWDv2 multi-drop) — проверено на HIL
+### Особенности RP2040 (SWDv2 multi-drop)
 
 - RP2040 — **DPv2**: после line reset обязательна запись `TARGETSEL` (`0x01002927`, core 0)
   специальной последовательностью **8 out + 5 in (Trn+ACK+Trn) + 33 out (data+parity)**
@@ -537,7 +463,7 @@ shared `spark-md5.js` — из `core_ota`.
 ## Полное обновление ФС с сохранением пользовательских данных
 
 `pio run -e esp32-rpico -t uploadfs` перезаписывает образ ФС целиком (страницы модулей и
-дефолтные конфиги), но удаляет пользовательские файлы. Порядок (проверено 2026-11-20):
+дефолтные конфиги), но удаляет пользовательские файлы. Порядок:
 
 1. Сохранить по одному файлу (`GET /fs/download?path=/...`): `config_wifi*.json`,
    `secret.json`, `config_sys.json`, `config_ntp/time/prog/udp/state.json`,
@@ -575,21 +501,13 @@ engine-часть в `submodule_isp_engine.cpp`.
 # Ограничения и известные проблемы
 
 - OPEN-9: Отладочные команды программатора (`flash`, `flash2`, `stm32`, `swdf`, `avr`) в текущем коде отсутствуют — удалены при разделении на слои; терминальная команда программатора не регистрируется. Планируется `isp`/`swd` (см. план терминальных команд).
-- **SWD (стенд F103, 2026-12-15): «AP недоступен» — ложная тревога, исправлено.**
-  `DP_RDBUFF` после posted AP-записи штатно получает один WAIT и проходит на ретрае; ошибкой
-  была реакция `swd_recover_line()` (line reset) на WAIT в `123e0e3` и debug-принт на
-  каждый WAIT. После выделения WAIT в отдельную ветку и исправления `stm32Fx_unhalt()`
-  F103 прошивается и запускается (см. HIL выше). HEX-WDT и таймаут масс-стирания также
-  исправлены. Для будущих HIL полезно завести `SWD_RST_PIN` по аналогии с RP2040.
-- **SWD/progclient (2026-12-17): deadlock web/AsyncTCP при прошивке под `systemLock` — исправлено**
-  (см. HIL 2026-12-17 выше): шаг записи ограничен 64 Б, mass erase кооперативный, цель
-  сбрасывается перед началом операций.
-- **ISP (стенд ATmega328P, 2026-12-15): транзиентная `Chip offline - unable to read signature`.**
+- **ISP (ATmega328P): транзиентная `Chip offline - unable to read signature`.**
   Один промежуточный цикл autoFlash не прочитал сигнатуру (`flashed ok=false`); повторный
   ручной `/prog/flash` и последующие autoFlash-циклы, а также ручная прошивка `.hex`/`.bin`
-  прошли (`prog_status=ok`). Не локализовано, отложено на следующую сессию: проверить
+  прошли (`prog_status=ok`). Не локализовано: проверить
   питание/линии SPI/RESET, логи `[M_ISP]` (`chipSignRead`, `pmode_*`, `chipCheckStep`),
-  ретраи и тайминги поиска чипа. Наблюдение — Desktop `avr-fota - что осталось.md`.
+  ретраи и тайминги поиска чипа.
+- Для будущих HIL полезно завести `SWD_RST_PIN` по аналогии с RP2040.
 
 # Терминальные команды
 
@@ -602,27 +520,6 @@ engine-часть в `submodule_isp_engine.cpp`.
   JSON-базах (см. `../../TESTING.md`).
 - HIL-стенд (уровень 5): реальный ATmega328P/STM32F103, прошивка эталонного HEX,
   верификация, чтение fuses/IDCODE, проверка `CHIP_MISMATCH` (см. `../../TESTING.md`).
-- HIL 2026-12-15 (программаторы в `module_progclient`): STM32F411 `.bin` v2 — `ok`
-  (48.2 с, 0.43 КБ/с; повторно 34 с, 0.59 КБ/с, `DHCSR=0x03010000`), `.hex` v1 — `ok`
-  (35.9 с, 0.57 КБ/с, `prog_time=35891` мс, `DHCSR=0x03010000`); STM32F103C8 `.bin`
-  v2/v3 — `ok`, `.hex` исправлен (кооперативный парсер: 40 с, 0.93 КБ/с, без WDT);
-  ATmega328P `.bin/.hex` v3–v5 — `ok` (v5 `.bin`: 3.5 с, периодический autoFlash 58.5/49.3 с;
-  v4 `.hex` 18 255 Б: ручной `/prog/flash` 4.3 с, `prog_time=4059` мс, бинарный эквивалент
-  совпадает с v5 `.bin` по MD5);
-  RP2040 `.bin` v1–v2 — `ok` (~6 с); регресс 2026-12-16 (свежая прошивка
-  `0.011.20261216_0016.0146`): `RP2040-PicoTest-6.bin` — 100 %, 7.1 с, 2.31 КБ/с,
-  `prog_status=ok`, verify/reset `done: ok`, `state=idle`, `lastInstalledVersion=6`.
-- HIL 2026-12-17 (STM32F411, `192.168.88.114`, `esp32-swd-progclient`): после фикса
-  deadlock два autoFlash-цикла подряд (v8/v9) при активном `/progclient/status` — 100 % за
-  ~36.5 с, `prog_status=ok`, `state=idle`, без `task_wdt`.
-- RP2040 (HIL): Pico, прошивка `pico_100ms.bin`/`pico_500ms.bin`/`pico_1s.bin`/`pico_2s.bin`
-  из `hex_bin/`, проверка мигания LED GPIO25 и статуса `ok` в списке файлов.
-  **Пройдено 2026-11-20:** все 4 прошивки прошиты и подтверждены пользователем
-  (0.1/0.5/1/2 с), verify и reset работают; скорость 2.36 КБ/с при `RPICO_SWD_DELAY=2`.
-- Фронт после полного `uploadfs` (2026-11-20, `esp32-rpico`): 13 страниц, 8 ассетов и
-  13 API-эндпоинтов — все `200`; меню с второй колонкой (Programmer / Project config / UDP);
-  end-to-end `/prog/flash` для `pico_500ms.bin` — 100 %, status `ok`, 2.34 КБ/с;
-  Pico мигает ~0.5 с. Конфиги, макросы и прошивки после backup+restore сохранены.
 - Thumb-блоб: после `build_algo.py` проверить `objdump -d` — только 16-битные Thumb-инструкции
   (Cortex-M0+), без вызовов `__aeabi_*`.
 
