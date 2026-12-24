@@ -158,6 +158,7 @@ void Class_SubRpico::onFlashComplete() {
 		_uploadPercent = 0;
 		DEBUGLOGRPICO("onFlashComplete: error '%s' (stage=%s, %u%%)\r\n",
 			errorText.c_str(), errorStage.c_str(), errorPercent);
+		core_state.busyRelease(PROG_BUSY_OWNER);
 		return;
 	}
 
@@ -176,4 +177,5 @@ void Class_SubRpico::onFlashComplete() {
 
 	DEBUGLOGRPICO("onFlashComplete: success '%s', %sms, %s KB/s\r\n",
 		_flashPath.c_str(), elapsedStr.c_str(), speedStr.c_str());
+	core_state.busyRelease(PROG_BUSY_OWNER);
 }

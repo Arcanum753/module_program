@@ -391,6 +391,7 @@ void ESP_AVRISP::beginFlashStep() {
 // Глобальный враппер для регистрации в EERTOS.
 // Перерегистрирует себя в очереди, пока прошивка не завершена.
 void flash_step_task_wrapper() {
+    core_state.busyRenew(PROG_BUSY_OWNER);
     avrprog.flashStep();
     // пока прошивка не завершена (FLASH_IDLE) — остаёмся в очереди EERTOS
     if (avrprog.isFlashBusy()) {

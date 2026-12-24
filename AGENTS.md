@@ -274,6 +274,20 @@ shared `spark-md5.js` — из `core_ota`.
 `web_FileUpload2Chip` использует тот же путь, поэтому ручной и автоматический запуск
 идентичны.
 
+## Глобальный `busy`
+
+- Прошивка держит аренду `prog` (60 с): `startFlashByFilename()` получает её через
+  `_progBusyAcquire()` (при `isBusyOwner("prog")` — продление, чтобы поддержать
+  `busyTransfer("progclient", "prog")`), при неуспешном старте освобождает;
+  `flashStep` продлевает, `onFlashComplete()` всех трёх субмодулей освобождает.
+- `/prog/flash`: при локальной занятости `isProgRunning()`/`isFlashBusy()` — `423 "busy"`,
+  при глобальной чужой занятости — `409 Busy: <owner>`.
+- `/prog/uploadfile` берёт общую аренду `upload` на `index == 0`, продлевает на чанках,
+  освобождает на финале/ошибке/`_cleanupStaleUpload()`. При чужой занятости
+  `_uploadBusyRejectText` возвращается из request handler как `409 Busy: <owner>`, файл не
+  открывается. Потеря аренды при продлении — фатальная ошибка загрузки без повторного
+  захвата.
+
 После успешной ISP-прошивки `flashStep` вызывает `pmode_end()`, отпускает RESET и цель
 сразу запускает новую прошивку; отдельный `/prog/chipstatus` для этого не нужен.
 

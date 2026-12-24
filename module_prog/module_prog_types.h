@@ -33,6 +33,12 @@
 // Таймаут отсутствия данных при загрузке файла в FS (мс)
 #define UPLOAD_TIMEOUT_MS 30000
 
+// Глобальный флаг занятости: владельцы и сроки аренды (мс)
+#define PROG_BUSY_OWNER            "prog"
+#define PROG_BUSY_LEASE_MS         60000UL
+#define PROG_UPLOAD_BUSY_OWNER     "upload"
+#define PROG_UPLOAD_BUSY_LEASE_MS  60000UL
+
 typedef enum progerr_e  {
 	ERROR_OK = 0,
 	ERR_SIGN = -1,

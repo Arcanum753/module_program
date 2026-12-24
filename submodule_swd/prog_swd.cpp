@@ -84,6 +84,7 @@ void ESP_PROGSWD::beginFlashStep() {
 // Глобальный враппер для регистрации в EERTOS.
 // Перерегистрирует себя в очереди, пока прошивка не завершена.
 void flash_step_task_wrapper() {
+    core_state.busyRenew(PROG_BUSY_OWNER);
     swdprog.flashStep();
     // пока прошивка не завершена (FLASH_IDLE) — остаёмся в очереди EERTOS
     if (swdprog.isFlashBusy()) {

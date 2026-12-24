@@ -454,11 +454,36 @@ progerr_t Class_ProgBase::registerDownloadedFile(const String &filename, const S
 	return ERROR_OK;
 }
 
+// Захват аренды prog с подтверждением уже переданной аренды (progclient → prog):
+// повторный busyAcquire тем же владельцем увеличил бы depth, поэтому сначала renew.
+bool Class_ProgBase::_progBusyAcquire() {
+	if (core_state.isBusyOwner(PROG_BUSY_OWNER)) {
+		if (core_state.busyRenew(PROG_BUSY_OWNER)) {
+			return true;
+		}
+	}
+	return core_state.busyAcquire(PROG_BUSY_OWNER, PROG_BUSY_LEASE_MS);
+}
+
+bool Class_ProgBase::_progUploadBusyAcquire() {
+	// Свою аренду продлеваем, чужую (даже с тем же именем "upload") не занимаем.
+	if (_uploadBusyHeld) {
+		if (core_state.busyRenew(PROG_UPLOAD_BUSY_OWNER)) {
+			return true;
+		}
+	}
+	if (core_state.isBusy()) {
+		return false;
+	}
+	return core_state.busyAcquire(PROG_UPLOAD_BUSY_OWNER, PROG_UPLOAD_BUSY_LEASE_MS);
+}
+
 progerr_t Class_ProgBase::startFlashByFilename(const String &filename) {
 	if (!_fs) {
 		return ERR_OPENFILE;
 	}
 	if (_progRunning || isFlashBusy()) {
+		_flashErrorText = "";
 		return ERR_BUSY;
 	}
 
@@ -482,12 +507,18 @@ progerr_t Class_ProgBase::startFlashByFilename(const String &filename) {
 		return ERR_INCORRECTFILE;
 	}
 
+	_flashErrorText = "";
+	if (!_progBusyAcquire()) {
+		_flashErrorText = core_state.busyErrorText();
+		DEBUGLOGPROG("startFlashByFilename: global busy (%s)\r\n", _flashErrorText.c_str());
+		return ERR_BUSY;
+	}
+
 	_flashPath = path;
 	_flashNtpStr = NTP.getTimeDateString();
 	if (_flashNtpStr.length() == 0) {
 		_flashNtpStr = "unknown";
 	}
-	_flashErrorText = "";
 
 	// Флаги выставляем до beginFlashStep, как в исходном веб-обработчике.
 	_progRunning = true;
@@ -498,6 +529,7 @@ progerr_t Class_ProgBase::startFlashByFilename(const String &filename) {
 	if (ret != ERROR_OK) {
 		_progRunning = false;
 		_progResult = ret;
+		core_state.busyRelease(PROG_BUSY_OWNER);
 		DEBUGLOGPROG("startFlashByFilename: flashByPath(%s) failed: %d\r\n", path.c_str(), (int)ret);
 		return ret;
 	}
@@ -515,6 +547,10 @@ void Class_ProgBase::_chipInfoAppendFields(JsonObject &out, JsonObject &chip) {
 // ============================================================
 
 void Class_ProgBase::_cleanupStaleUpload() {
+	if (_uploadBusyHeld) {
+		core_state.busyRelease(PROG_UPLOAD_BUSY_OWNER);
+		_uploadBusyHeld = false;
+	}
 	if (_fsUploadFile) {
 		_fsUploadFile.close();
 		_fsUploadFile = File();

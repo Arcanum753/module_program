@@ -9,6 +9,7 @@
 #include "debug.h"
 #include "core_ntp/core_ntp.h"
 #include "core_json/core_json.h"
+#include "core_state/core_state.h"
 #include "mod_context.h"
 
 #ifdef DEBUG_PROG
@@ -132,8 +133,13 @@ public:
 
 protected:
 	void _cleanupStaleUpload();
+	bool _progBusyAcquire();
+	bool _progUploadBusyAcquire();
 	// Запуск прошивки конкретным субмодулем: проверка чипа + startFlash + beginFlashStep.
 	virtual progerr_t flashByPath(const String &path) = 0;
+	// Аренда глобального busy для входящей загрузки файла в FS.
+	bool _uploadBusyHeld = false;
+	String _uploadBusyRejectText;
 	CfgFile_ProgBase_t CfgFile_Prog;
 	String _flashErrorText;
 	uint8_t _in;

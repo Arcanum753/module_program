@@ -63,6 +63,12 @@ void Class_ProgBase::registerCommonRoutes() {
 
 	ESPHTTPServer.on("/prog/uploadfile", HTTP_POST, [this](AsyncWebServerRequest *request) {
 		if (!ESPHTTPServer.checkAuth(request)) { return request->requestAuthentication(); };
+		if (_uploadBusyRejectText.length() > 0) {
+			String msg = _uploadBusyRejectText;
+			_uploadBusyRejectText = "";
+			request->send(409, "text/plain", msg);
+			return;
+		}
 		request->send(200, "text/plain", "uploadstatus|begin|div");
 	}, [this](AsyncWebServerRequest *request, String filename, size_t index, uint8_t *data, size_t len, bool final) {
 		web_FileUpload2FS(filename, index, data, len, final);
@@ -208,6 +214,7 @@ int Class_ProgBase::web_FileUpload2FS(String filename, size_t index, uint8_t *da
 
 	if (!index) {
 		_cleanupStaleUpload();
+		_uploadBusyRejectText = "";
 
 		_uploadPercent = 0;
 		_fileUploadBytes = 0;
@@ -233,6 +240,16 @@ int Class_ProgBase::web_FileUpload2FS(String filename, size_t index, uint8_t *da
 			return -1;
 		}
 
+		// Глобальная занятость: загрузка файла не должна начинаться при чужой аренде.
+		if (!_progUploadBusyAcquire()) {
+			_uploadBusyRejectText = core_state.busyErrorText();
+			_fileUploadError = true;
+			_md5Initialized = false;
+			DEBUGLOGPROG("UPLOAD REJECTED: %s\r\n", _uploadBusyRejectText.c_str());
+			return -1;
+		}
+		_uploadBusyHeld = true;
+
 		if (!filename.startsWith("/")) {filename = "/" + filename;}
 		_uploadFilename = filename;
 		_fsUploadFile = _fs->open(filename, "w");
@@ -242,6 +259,16 @@ int Class_ProgBase::web_FileUpload2FS(String filename, size_t index, uint8_t *da
 		esp_rom_md5_init(&_md5Ctx);
 #endif
 		_md5Initialized = true;
+	}
+
+	if (_uploadBusyHeld && index > 0) {
+		if (!core_state.busyRenew(PROG_UPLOAD_BUSY_OWNER)) {
+			_uploadBusyRejectText = core_state.busyErrorText();
+			_fileUploadError = true;
+			_uploadBusyHeld = false;
+			DEBUGLOGPROG("UPLOAD REJECTED (lease lost): %s\r\n", _uploadBusyRejectText.c_str());
+			return -1;
+		}
 	}
 
 	if (_fsUploadFile && !_fileUploadError) {
@@ -276,6 +303,13 @@ int Class_ProgBase::web_FileUpload2FS(String filename, size_t index, uint8_t *da
 		_uploadFilename = "";
 		_uploadLastChunkTime = 0;
 
+		auto releaseUploadBusy = [this]() {
+			if (_uploadBusyHeld) {
+				core_state.busyRelease(PROG_UPLOAD_BUSY_OWNER);
+				_uploadBusyHeld = false;
+			}
+		};
+
 		if (!_fileUploadError && _expectedFileSize > 0 && _fileUploadBytes != _expectedFileSize) {
 			_fileUploadError = true;
 			DEBUGLOGPROG("SIZE MISMATCH! expected=%u received=%u, removing corrupted file %s\r\n", _expectedFileSize, _fileUploadBytes, filename.c_str());
@@ -289,6 +323,7 @@ int Class_ProgBase::web_FileUpload2FS(String filename, size_t index, uint8_t *da
 			_fileUploadBytes = 0;
 			_expectedFileSize = 0;
 			_md5Initialized = false;
+			releaseUploadBusy();
 			return -1;
 		}
 
@@ -320,6 +355,7 @@ int Class_ProgBase::web_FileUpload2FS(String filename, size_t index, uint8_t *da
 				_hexFileUploadStatus += "md5error|MD5 mismatch - file corrupted and removed|div\n";
 				_fileUploadBytes = 0;
 				_expectedFileSize = 0;
+				releaseUploadBusy();
 				return -1;
 			}
 
@@ -342,6 +378,7 @@ int Class_ProgBase::web_FileUpload2FS(String filename, size_t index, uint8_t *da
 		}
 		_fileUploadBytes = 0;
 		_expectedFileSize = 0;
+		releaseUploadBusy();
 	}
 	return _ret;
 }

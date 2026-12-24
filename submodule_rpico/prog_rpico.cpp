@@ -85,6 +85,7 @@ void ESP_PROGRPICO::beginFlashStep() {
 }
 
 void rpico_flash_step_task_wrapper() {
+	core_state.busyRenew(PROG_BUSY_OWNER);
 	rpicoProg.flashStep();
 	if (rpicoProg.isFlashBusy()) {
 		SetTask(rpico_flash_step_task_wrapper);

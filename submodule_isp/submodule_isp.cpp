@@ -58,7 +58,11 @@ void Class_SubIsp::web_FileUpload2Chip(AsyncWebServerRequest *request) {
 
 	String msg = _flashErrorText.length() > 0 ? _flashErrorText : String("flash failed");
 	if (ret == ERR_BUSY) {
-		request->send(423, "text/plain", "busy");
+		if (_flashErrorText.startsWith("Busy")) {
+			request->send(409, "text/plain", _flashErrorText);
+		} else {
+			request->send(423, "text/plain", "busy");
+		}
 	} else if (ret == ERR_NOFILE) {
 		request->send(404, "text/plain", "FileNotFound");
 	} else if (ret == ERR_INCORRECTFILE) {
