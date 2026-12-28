@@ -53,7 +53,7 @@ bool ESP_AVRISP::begin (){
 
     pinMode(_reset_pin, OUTPUT);
     setReset(true);
-    chipNow = chipSignRead();
+    chipNow = chipSignReadRetry(3);
     // FIXME do the false if smth wrong
     return true;
 }
@@ -71,21 +71,28 @@ uint16_t ESP_AVRISP::chipSpiTransaction(uint8_t a, uint8_t b, uint8_t c, uint8_t
 }
 
 void ESP_AVRISP::pmode_begin() {
+    if (_pmodeActive) { return; }
     DEBUGLOGISP(__PRETTY_FUNCTION__);	DEBUGLOGISP("\r\n");
     pinMode(_reset_pin,  OUTPUT);
-    SPI.begin();
     digitalWrite(_reset_pin, _resetLevel(false));
+    SPI.begin();
     delayMicroseconds(50);
     digitalWrite(_reset_pin, _resetLevel(true));
     delay(30);
     chipSpiTransaction(STK_PROGMODE);
+    // Пауза после Program Enable: чипу нужно время завершить вход в режим.
+    delay(AVRISP_PMODE_SETTLE_MS);
+    _pmodeActive = true;
 }
 void ESP_AVRISP::pmode_end() {
-    SPI.end();
+    if (_pmodeActive) {
+        SPI.end();
+        _pmodeActive = false;
+    }
     pinMode(PIN_MISO, INPUT);
     pinMode(PIN_MOSI, INPUT);
     pinMode(PIN_SCK,  INPUT);
-    pinMode(PIN_RST,  INPUT);
+    pinMode(_reset_pin, INPUT);
 
     digitalWrite(PIN_MISO, LOW);		/* Make sure pullups are off too */
     digitalWrite(PIN_MOSI, LOW);
@@ -132,30 +139,67 @@ void ESP_AVRISP::chipFusesRead( AVRISP_fuses_t &_AVRISP_fuses ) {
     pmode_end();
 }
 
-String ESP_AVRISP::chipSignRead() {
-    DEBUGLOGISP(__PRETTY_FUNCTION__);    DEBUGLOGISP("\r\n");
+bool ESP_AVRISP::isChipSignValid(const String &signature) {
+    // Формат "0xXXXXXX"; 0x000000 и 0xFFFFFF означают отсутствие ответа чипа (MISO прижат/висит).
+    if (signature.length() != 8) { return false; }
+    if (!signature.startsWith("0x") && !signature.startsWith("0X")) { return false; }
+    String body = signature.substring(2);
+    body.toUpperCase();
+    if (body == "000000" || body == "FFFFFF") { return false; }
+    return true;
+}
+
+String ESP_AVRISP::chipSignReadActive() {
     char _ret [10] = {0};
-    pmode_begin();
     SPI.beginTransaction(fuses_spisettings);
     uint8_t high    = chipSpiTransaction(STK_READSIGN1);
     uint8_t middle  = chipSpiTransaction(STK_READSIGN2);
     uint8_t low     = chipSpiTransaction(STK_READSIGN3);
     SPI.endTransaction();
-    pmode_end();
     sprintf (_ret, "0x%02X%02X%02X", high, middle, low);
-    DEBUGLOGISP("\t%s \n\r", _ret);
     return String(_ret);
-
 }
 
-int ESP_AVRISP::chipErase() {
+String ESP_AVRISP::chipSignRead() {
+    DEBUGLOGISP(__PRETTY_FUNCTION__);    DEBUGLOGISP("\r\n");
+    pmode_begin();
+    String sig = chipSignReadActive();
+    pmode_end();
+    DEBUGLOGISP("\t%s \n\r", sig.c_str());
+    return sig;
+}
+
+String ESP_AVRISP::chipSignReadRetry(uint8_t attempts) {
+    if (attempts == 0) { attempts = 1; }
+    for (uint8_t i = 0; i < attempts; i++) {
+        String sig = chipSignRead();
+        if (isChipSignValid(sig)) {
+            if (i > 0) {
+                DEBUGLOGISP("chipSignReadRetry: signature=%s on attempt %u/%u\n\r",
+                    sig.c_str(), (unsigned)(i + 1), (unsigned)attempts);
+            }
+            return sig;
+        }
+        DEBUGLOGISP("chipSignReadRetry: attempt %u/%u failed (%s)\n\r",
+            (unsigned)(i + 1), (unsigned)attempts, sig.c_str());
+        if (i + 1 < attempts) { delay(5); }
+    }
+    return String("0x000000");
+}
+
+int ESP_AVRISP::chipEraseActive() {
     DEBUGLOGISP(__PRETTY_FUNCTION__);    DEBUGLOGISP("\r\n");
     int avrsip_err = ERROR_OK;
-    pmode_begin();
     SPI.beginTransaction(fuses_spisettings);
     chipSpiTransaction(STK_ERASECHIP);	// chip erase
     SPI.endTransaction();
     chipBusyWaitPolling();
+    return avrsip_err;
+}
+
+int ESP_AVRISP::chipErase() {
+    pmode_begin();
+    int avrsip_err = chipEraseActive();
     pmode_end();
     return avrsip_err;
 }
@@ -163,9 +207,14 @@ int ESP_AVRISP::chipErase() {
 // Simply polls the chip until it is not busy any more - for erasing and programming
 void ESP_AVRISP::chipBusyWaitPolling()  {
     uint8_t busybit;
+    uint32_t start = millis();
     SPI.beginTransaction(fuses_spisettings);
     do {
         busybit = chipSpiTransaction(STK_POLLCHIP);
+        if ((millis() - start) >= AVRISP_BUSY_TIMEOUT_MS) {
+            DEBUGLOGISP("chipBusyWaitPolling: timeout\n\r");
+            break;
+        }
     } while ((busybit & 0x01) );
     SPI.endTransaction();
 }
@@ -431,12 +480,13 @@ void ESP_AVRISP::chipCheckStep() {
         case CHIP_PROBE: {
             // Читаем сигнатуру AVR-чипа через SPI
             String sig = chipSignRead();
-            if (sig.length() > 0 && sig != "0x000000") {
+            if (isChipSignValid(sig)) {
                 _chipResultSig = sig;
                 _chipState = CHIP_DONE;
                 DEBUGLOGISP("chipCheckStep: chip found, signature=%s\r\n", sig.c_str());
             } else {
                 _chipRetry++;
+                DEBUGLOGISP("chipCheckStep: attempt %u/15 failed (%s)\r\n", (unsigned)_chipRetry, sig.c_str());
                 if (_chipRetry >= 15) {
                     _chipResultSig = "";
                     _chipState = CHIP_DONE;
@@ -581,8 +631,22 @@ void ESP_AVRISP::flashStep() {
                 DEBUGLOGISP("Going to write %i bytes to flash\r\n", _flashFileSize);
             }
             
-            // Стираем чип перед прошивкой
-            chipErase();
+            // Входим в режим программирования один раз на всю сессию:
+            // проверяем сигнатуру, стираем чип и далее пишем страницы без повторных сбросов.
+            pmode_begin();
+            String sig = chipSignReadActive();
+            DEBUGLOGISP("flashStep: pmode signature=%s\r\n", sig.c_str());
+            if (!isChipSignValid(sig)) {
+                DEBUGLOGISP("flashStep: chip offline - unable to read signature (%s)\r\n", sig.c_str());
+                if (!_isHexFormat) binFileClose(_flashFile);
+                _flashError = true;
+                _flashErrorStage = "FLASH_INIT";
+                _flashErrorPercent = 0;
+                _flashErrorString = "Chip offline - unable to read signature";
+                _flashState = FLASH_DONE;
+                break;
+            }
+            chipEraseActive();
             
             _flashState = FLASH_WRITE;
             break;
@@ -609,10 +673,9 @@ void ESP_AVRISP::flashStep() {
                 bufPos = cur_len;
             }
             
-            // Прошиваем страницу
-            pmode_begin();
+            // Чип уже в режиме программирования: pmode_begin() выполнен в FLASH_INIT,
+            // pmode_end() — в FLASH_DONE. Повторный сброс на каждую страницу не нужен.
             int _ret = chipFlashPage(spipageBuffer, _flashAddr, pagesize);
-            pmode_end();
             
             if (_ret != ERROR_OK) {
                 DEBUGLOGISP("flashStep: chipFlashPage returned %d at addr 0x%04x — aborting!\r\n", _ret, _flashAddr);

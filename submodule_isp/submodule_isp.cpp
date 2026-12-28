@@ -81,16 +81,16 @@ progerr_t Class_SubIsp::flashByPath(const String &path) {
 	uint32_t pageSize = 128;
 
 	String expectedChipName = CfgFile_Prog.chip_name;
-	String signature = avrprog.chipSignRead();
+	String signature = avrprog.chipSignReadRetry(AVRISP_SIG_ATTEMPTS);
 
-	if (signature.length() == 0 || signature == "0x000000") {
+	if (!ESP_AVRISP::isChipSignValid(signature)) {
 		if (expectedChipName.length() > 0) {
 			_flashErrorText = "Chip offline - unable to read signature";
-			DEBUGLOGISP("flashByPath: %s\n\r", _flashErrorText.c_str());
+			DEBUGLOGISP("flashByPath: %s (signature=%s)\n\r", _flashErrorText.c_str(), signature.c_str());
 			filelist_SetProgStatus(_flashPath, _flashNtpStr, "error", _flashErrorText);
 			return ERR_CHIP_OFFLINE;
 		}
-		DEBUGLOGISP("flashByPath: chip not detected, using defaults\n\r");
+		DEBUGLOGISP("flashByPath: chip not detected (signature=%s), using defaults\n\r", signature.c_str());
 	} else {
 		DEBUGLOGISP("flashByPath: detected chip signature=%s\n\r", signature.c_str());
 
@@ -216,7 +216,7 @@ void Class_SubIsp::web_AvrCfgInfo(AsyncWebServerRequest *request) {
 	values += "projname|" + cfg.project_name + "|input\n";
 	values += "chipname|" + cfg.chip_name + "|input\n";
 
-	if (_chipIdstr.length() > 0 && _chipIdstr != "0x000000") {
+	if (ESP_AVRISP::isChipSignValid(_chipIdstr)) {
 		values += "signature|" + _chipIdstr + "|div\n";
 		ChipConfigAvr_t chipCfg;
 		if (chipCfg_FindBySignature(_chipIdstr, chipCfg)) {
@@ -272,7 +272,8 @@ void Class_SubIsp::web_AvrCfgSave(AsyncWebServerRequest *request) {
 void Class_SubIsp::web_AvrCfgReadSignature(AsyncWebServerRequest *request) {
 	DEBUGLOGISP("%s\n\r", __FUNCTION__);
 	String values = "";
-	_chipIdstr = avrprog.chipSignRead();
+	_chipIdstr = avrprog.chipSignReadRetry(3);
+	if (!ESP_AVRISP::isChipSignValid(_chipIdstr)) { _chipIdstr = "0x000000"; }
 	values += "signature|" + _chipIdstr + "|div\n";
 	request->send(200, "text/plain", values);
 }

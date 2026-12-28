@@ -73,6 +73,11 @@
 #define AVRISP_SPI_FREQHIGH   500000
 #define AVRISP_SPI_DELAY      90000000     // delay counter max for spi polling func
 
+// Тайминги и ретраи ISP
+#define AVRISP_PMODE_SETTLE_MS   5     // пауза после команды Program Enable
+#define AVRISP_SIG_ATTEMPTS      5     // попыток чтения сигнатуры при старте прошивки
+#define AVRISP_BUSY_TIMEOUT_MS   5000  // таймаут ожидания готовности чипа (стирание/страница)
+
 //mem page size for isp prog
 #define MEM_PAGE_SIZE       128
 
@@ -122,6 +127,8 @@ public:
     void            chipFusesWrite( uint8_t _high, uint8_t _low, uint8_t _lock, uint8_t _ext);
     String          avrChipSignGet();
     String          chipSignRead();
+    String          chipSignReadRetry(uint8_t attempts = AVRISP_SIG_ATTEMPTS);
+    static bool     isChipSignValid(const String &signature);
 
     // EERTOS-кооперативная проверка чипа
     void startChipCheck();
@@ -133,7 +140,9 @@ protected:
 
     String          chipNow;
     int             chipErase();
+    int             chipEraseActive();
     void            chipBusyWaitPolling();
+    String          chipSignReadActive();
 
 //state
     int _error = 0;
@@ -150,6 +159,7 @@ protected:
 // avr chip spi + rst
     void pmode_begin();     // enter program mode
     void pmode_end();       // exit program mode
+    bool _pmodeActive = false;  // pmode уже активен (SPI.begin выполнен)
 
     int             hexFile2flashByPages();
     int             chipFlashPage (byte *pagebuff, uint16_t pageaddr, uint8_t pagesize) ;

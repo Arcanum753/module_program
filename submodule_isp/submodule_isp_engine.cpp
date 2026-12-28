@@ -82,9 +82,9 @@ bool Class_SubIsp::chip_IsConnected() {
 	if (_chipStatusTime > 0 && (millis() - _chipStatusTime) < (CHIP_STATUS_TIMEOUT * 1000)) {
 		return _chipConnected;
 	}
-	String sig = avrprog.chipSignRead();
+	String sig = avrprog.chipSignReadRetry(3);
 	_chipStatusTime = millis();
-	if (sig.length() > 0 && sig != "0x000000") {
+	if (ESP_AVRISP::isChipSignValid(sig)) {
 		_chipConnected = true;
 		_chipIdstr = sig;
 	} else {
@@ -99,7 +99,7 @@ void Class_SubIsp::onChipCheckComplete(const String &signature) {
 	DEBUGLOGISP("onChipCheckComplete: signature=%s\r\n", signature.c_str());
 
 	_chipStatusTime = millis();
-	if (signature.length() > 0 && signature != "0x000000") {
+	if (ESP_AVRISP::isChipSignValid(signature)) {
 		_chipConnected = true;
 		_chipIdstr = signature;
 		DEBUGLOGISP("onChipCheckComplete: chip CONNECTED (sig=%s)\r\n", signature.c_str());
