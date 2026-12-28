@@ -515,12 +515,6 @@ engine-часть в `submodule_isp_engine.cpp`.
 # Ограничения и известные проблемы
 
 - OPEN-9: Отладочные команды программатора (`flash`, `flash2`, `stm32`, `swdf`, `avr`) в текущем коде отсутствуют — удалены при разделении на слои; терминальная команда программатора не регистрируется. Планируется `isp`/`swd` (см. план терминальных команд).
-- **ISP (ATmega328P): транзиентная `Chip offline - unable to read signature`.**
-  Один промежуточный цикл autoFlash не прочитал сигнатуру (`flashed ok=false`); повторный
-  ручной `/prog/flash` и последующие autoFlash-циклы, а также ручная прошивка `.hex`/`.bin`
-  прошли (`prog_status=ok`). Не локализовано: проверить
-  питание/линии SPI/RESET, логи `[M_ISP]` (`chipSignRead`, `pmode_*`, `chipCheckStep`),
-  ретраи и тайминги поиска чипа.
 - Для будущих HIL полезно завести `SWD_RST_PIN` по аналогии с RP2040.
 
 # Терминальные команды
@@ -534,6 +528,12 @@ engine-часть в `submodule_isp_engine.cpp`.
   JSON-базах (см. `../../TESTING.md`).
 - HIL-стенд (уровень 5): реальный ATmega328P/STM32F103, прошивка эталонного HEX,
   верификация, чтение fuses/IDCODE, проверка `CHIP_MISMATCH` (см. `../../TESTING.md`).
+- HIL 2026-12-28 (ATmega328P, env `esp32-isp-progclient`): после ретраев сигнатуры и
+  удержания `pmode` ручные `.hex`/`.bin` и autoFlash v6 проходят (`prog_status=ok`).
+- HIL 2026-12-28 (RP2040, env `esp32-rpico-progclient`): `busy` удерживается и
+  освобождается при успехе и ошибке verify; повторный `/prog/flash` → `423 busy`,
+  чужая занятость → `409 Busy: <owner>`; autoFlash v7 — `ok` (6589 мс, 2.22 КБ/с),
+  отчёты `downloaded`/`flashed` на сервер — `200`.
 - Thumb-блоб: после `build_algo.py` проверить `objdump -d` — только 16-битные Thumb-инструкции
   (Cortex-M0+), без вызовов `__aeabi_*`.
 
