@@ -215,6 +215,25 @@ bool Class_ProgBase::filelist_EnsureLoaded(JsonDocument &doc) {
 	return true;
 }
 
+// Чтение filelist без побочных эффектов: не создаёт и не перезаписывает файл.
+bool Class_ProgBase::filelist_LoadReadOnly(JsonDocument &doc) {
+	doc.clear();
+	doc.to<JsonArray>();
+	if (!_fs) return false;
+	if (!_fs->exists(PROG_FILELIST_JSON)) return false;
+	if (!core_json.jsonFileLoadDoc(PROG_FILELIST_JSON, doc)) {
+		doc.clear();
+		doc.to<JsonArray>();
+		return false;
+	}
+	if (!doc.is<JsonArray>()) {
+		doc.clear();
+		doc.to<JsonArray>();
+		return false;
+	}
+	return true;
+}
+
 void Class_ProgBase::filelist_Clear() {
 	JsonDocument doc;
 	doc.to<JsonArray>();

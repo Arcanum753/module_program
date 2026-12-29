@@ -43,6 +43,7 @@
 - FR-MODPROG-4: Загрузка файлов в FS с MD5 (`web_FileUpload2FS`, `file_ComputeMD5`), удаление (`web_FileDelete`), информация о диске (`web_GetDiskInfo`).
 - FR-MODPROG-5: Миграция старых путей (`config_prog_isp.json`, `config_prog_swd.json`, `isp_filelist.json`, `swd_filelist.json`).
 - FR-MODPROG-6: Коды ошибок `progerr_t`: `-1` SIGN, `-2` BUSY, `-3` FLASH, `-4` ERASE, `-5` HEX, `-6` CFG, `-8` OPENFILE, `-9` INCORRECTFILE, `-10` NOFILE, `-11` HEXCRC, `-12` HEXADDR, `-13` HEXMEMOVER, `-14` CHIP_OFFLINE, `-15` CHIP_MISMATCH, `-16` CHIP_NOT_IN_CFG.
+- FR-MODPROG-7: Read-only терминал `prog` (`show`/`files [<name>]/status`/`help`) + скрытые алиасы по типу субмодуля (`isp`/`swd`/`rpico`); чип не опрашивается, на FS ничего не пишется, MD5 не выводится, filelist читается без создания/перезаписи файла.
 
 # Формат-хелперы программатора
 
@@ -496,7 +497,8 @@ shared `spark-md5.js` — из `core_ota`.
 # Слоистая структура
 
 Из `../../LAYERS.md`: `module_prog` — общие cfg/filelist/md5/миграция; типы в
-`module_prog_types.h`, не-веб логика в `module_prog_engine.cpp`.
+`module_prog_types.h`, не-веб логика в `module_prog_engine.cpp`, терминал в
+`module_prog_terminal.cpp`.
 `submodule_isp` — аппаратная часть в `prog_isp.*`, типы в `submodule_isp_types.h`,
 engine-часть в `submodule_isp_engine.cpp`.
 `submodule_swd` — аппаратная часть в `swd.*`/`stm32f*_flash.*`, типы в
@@ -514,12 +516,33 @@ engine-часть в `submodule_isp_engine.cpp`.
 
 # Ограничения и известные проблемы
 
-- OPEN-9: Отладочные команды программатора (`flash`, `flash2`, `stm32`, `swdf`, `avr`) в текущем коде отсутствуют — удалены при разделении на слои; терминальная команда программатора не регистрируется. Планируется `isp`/`swd` (см. план терминальных команд).
+- OPEN-9 закрыт: терминальные команды программатора реализованы (`prog`, см. ниже); старые отладочные команды (`flash`, `flash2`, `stm32`, `swdf`, `avr`) остаются удалёнными.
 - Для будущих HIL полезно завести `SWD_RST_PIN` по аналогии с RP2040.
 
 # Терминальные команды
 
-Активных команд нет; блоки `flash`/`flash2`/`stm32`/`swdf`/`avr` в коде не найдены — команды удалены (см. OPEN-9). Планируются `isp`/`swd`.
+Реализация — `module_prog/module_prog_terminal.cpp`; `terminalRegister()` вызывается из
+`Class_ProgBase::begin()` после `chipSpecificInit()`. Компонент в дескрипторе — активный
+субмодуль (`submodule_isp`/`submodule_swd`/`submodule_rpico`, по нему `sys stat` ставит флаг
+`term`), `editable = false`. Команда верхнего уровня видимая — `prog`; скрытые алиасы через
+`TerminalRegisterAlias` — `isp`, `swd` или `rpico` (по `getProgTypePrefix()`).
+
+Команды **только читают**: не пишут на FS, не меняют конфиг, не прошивают, не берут `busy`,
+не опрашивают чип. `prog_filelist.json` читается через `filelist_LoadReadOnly()` (без
+создания/перезаписи файла). MD5 не выводится. Список файлов — все `.hex/.bin/.binary` в корне
+LittleFS, сджойненные с filelist.
+
+| Подкоманда | Назначение |
+|---|---|
+| `prog show` | тип программатора, проект, чип, состояние (`idle`/`running N%`/`busy (owner)`), число файлов |
+| `prog files` | таблица файлов: `NAME`, `TYPE`, `SIZE`, `UPLOADED`, `PROGRAMMED`, `STATUS` (`ok`/`error`/`-`) |
+| `prog files <name>` | подробности одного файла: имя, тип, размер, uploaded, programmed, status; для `error` — причина/этап/процент/время, для `ok` — время/скорость |
+| `prog status` | текущее состояние и итог последней прошивки (`Last: <file> <status> <date>`, при ошибке — `Last error`) |
+| `prog help` | справка |
+
+`prog status` выбирает последнюю запись по реальной дате `prog_date` (формат NTP
+`HH:MM:SS DD/MM/YYYY`, `unknown` пропускается). При непустом `getFlashError()` показывается
+`Last error`.
 
 # Тестирование
 

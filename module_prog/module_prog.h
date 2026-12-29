@@ -57,6 +57,9 @@ public:
 	void	registerCommonRoutes();
 	void	web_Init();
 
+	// Терминал (информационные команды, только чтение)
+	void	terminalRegister();
+
 	// Migration from old file paths
 	void	_migrateOldFiles();
 
@@ -73,6 +76,7 @@ public:
 
 	// filelist management
 	bool	filelist_EnsureLoaded(JsonDocument &doc);
+	bool	filelist_LoadReadOnly(JsonDocument &doc);
 	void	filelist_Clear();
 	bool	filelist_AddEntry(const String &filename, const String &upload_date, const String &md5);
 	bool	filelist_RemoveEntry(const String &filename);
@@ -130,6 +134,12 @@ public:
 	uint32_t _chipId = 0;
 	bool     _chipConnected = false;
 	uint32_t _chipStatusTime = 0;
+
+private:
+	static void s_terminalCmd();
+	static void s_cmdShow();
+	static void s_cmdFiles();
+	static void s_cmdStatus();
 
 protected:
 	void _cleanupStaleUpload();

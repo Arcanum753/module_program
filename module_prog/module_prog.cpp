@@ -31,6 +31,8 @@ bool Class_ProgBase::begin() {
 
 	chipSpecificInit();
 
+	terminalRegister();
+
 	return true;
 }
 
