@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Samuil Germanovich Arkanum (https://t.me/Arcanum7)
 // Тестовая прошивка для проверки программатора RP2040 по SWD.
 // Мигает встроенным LED Raspberry Pi Pico (GPIO25) с периодом BLINK_MS.
 

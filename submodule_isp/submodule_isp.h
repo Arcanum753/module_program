@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Samuil Germanovich Arkanum (https://t.me/Arcanum7)
 #ifndef _SUBMODULE_ISP_H
 #define _SUBMODULE_ISP_H
 

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Samuil Germanovich Arkanum (https://t.me/Arcanum7)
 #ifndef _SUBMODULE_RPICO_TYPES_h
 #define _SUBMODULE_RPICO_TYPES_h
 

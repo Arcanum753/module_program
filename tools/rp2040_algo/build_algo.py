@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Samuil Germanovich Arkanum (https://t.me/Arcanum7)
 # -*- coding: utf-8 -*-
 """
 Сборка Thumb-блоба RP2040 и генерация rp2040_algo.h.

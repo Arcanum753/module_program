@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 Samuil Germanovich Arkanum (https://t.me/Arcanum7)
 # -*- coding: utf-8 -*-
 """
 Сборка тестовых прошивок RP2040 (мигание LED 100/500/1000/2000 мс).
