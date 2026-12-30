@@ -31,13 +31,28 @@
 
 static Class_ProgBase* s_prog = nullptr;
 
+// Состояние ядра (read-only, без побочных эффектов и без опроса чипа).
+static void progPrintCoreMode() {
+    int m = core_state.getMode();
+    const char* mn = core_state.enumNameByIndex("system.mode", m);
+    char num[16];
+    if (mn == nullptr) {
+        snprintf(num, sizeof(num), "%d", m);
+        mn = num;
+    }
+    PROG_LOG("Core mode:  %s (safe: %s, idle: %s)\r\n",
+             mn,
+             core_state.getBool("system.safe", false) ? "yes" : "no",
+             core_state.getBool("system.idle", false) ? "yes" : "no");
+}
+
 static const char* const kProgCommands[] = {
     "show", "files", "status", nullptr
 };
 
 static const char kProgHelp[] PROGMEM =
     "prog - programmer info (read-only, no chip access)\r\n"
-    "  prog show                type, project, chip, state, file count\r\n"
+    "  prog show                type, project, chip, state/mode, file count\r\n"
     "  prog files               firmware files with dates and status\r\n"
     "  prog files <name>        details of one file\r\n"
     "  prog status              current flash state and last result\r\n"
@@ -188,6 +203,7 @@ void Class_ProgBase::s_cmdShow() {
     } else {
         PROG_LOG_LN("State:      idle");
     }
+    progPrintCoreMode();
 
     std::vector<ProgTermFile> files;
     if (!progCollectFiles(files)) {
@@ -326,6 +342,7 @@ void Class_ProgBase::s_cmdStatus() {
     } else {
         PROG_LOG_LN("State: idle");
     }
+    progPrintCoreMode();
 
     JsonDocument flDoc;
     String lastFile = "";

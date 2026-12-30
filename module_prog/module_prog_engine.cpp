@@ -484,6 +484,12 @@ bool Class_ProgBase::_progBusyAcquire() {
 	return core_state.busyAcquire(PROG_BUSY_OWNER, PROG_BUSY_LEASE_MS);
 }
 
+// Освобождение аренды busy и режима prog (единая точка завершения/ошибки).
+void Class_ProgBase::_releaseProgBusy() {
+	core_state.releaseMode(PROG_BUSY_OWNER);
+	core_state.busyRelease(PROG_BUSY_OWNER);
+}
+
 bool Class_ProgBase::_progUploadBusyAcquire() {
 	// Свою аренду продлеваем, чужую (даже с тем же именем "upload") не занимаем.
 	if (_uploadBusyHeld) {
@@ -532,6 +538,12 @@ progerr_t Class_ProgBase::startFlashByFilename(const String &filename) {
 		DEBUGLOGPROG("startFlashByFilename: global busy (%s)\r\n", _flashErrorText.c_str());
 		return ERR_BUSY;
 	}
+	if (core_state.requestMode(CORE_MODE_PROG, 80, PROG_BUSY_OWNER) != BUS_OK) {
+		_flashErrorText = core_state.modeErrorText();
+		DEBUGLOGPROG("startFlashByFilename: mode busy (%s)\r\n", _flashErrorText.c_str());
+		core_state.busyRelease(PROG_BUSY_OWNER);
+		return ERR_BUSY;
+	}
 
 	_flashPath = path;
 	_flashNtpStr = NTP.getTimeDateString();
@@ -548,7 +560,7 @@ progerr_t Class_ProgBase::startFlashByFilename(const String &filename) {
 	if (ret != ERROR_OK) {
 		_progRunning = false;
 		_progResult = ret;
-		core_state.busyRelease(PROG_BUSY_OWNER);
+		_releaseProgBusy();
 		DEBUGLOGPROG("startFlashByFilename: flashByPath(%s) failed: %d\r\n", path.c_str(), (int)ret);
 		return ret;
 	}

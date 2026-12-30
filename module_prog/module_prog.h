@@ -144,6 +144,7 @@ private:
 protected:
 	void _cleanupStaleUpload();
 	bool _progBusyAcquire();
+	void _releaseProgBusy();
 	bool _progUploadBusyAcquire();
 	// Запуск прошивки конкретным субмодулем: проверка чипа + startFlash + beginFlashStep.
 	virtual progerr_t flashByPath(const String &path) = 0;

@@ -142,5 +142,5 @@ void Class_SubIsp::onFlashComplete() {
 
 		DEBUGLOGISP("Programming end \r\n");
 	}
-	core_state.busyRelease(PROG_BUSY_OWNER);
+	_releaseProgBusy();
 }

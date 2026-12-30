@@ -25,6 +25,7 @@ public:
 	                uint32_t sector_size, uint32_t page_size);
 	void beginFlashStep();
 	void flashStep();
+	void abortFlash(const String &text, const char *stage);
 
 	inline bool isFlashBusy() const { return _flashState != RP_FLASH_IDLE; }
 	inline bool isFlashError() const { return _flashError; }

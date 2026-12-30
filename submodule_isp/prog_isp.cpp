@@ -439,8 +439,25 @@ void ESP_AVRISP::beginFlashStep() {
 
 // Глобальный враппер для регистрации в EERTOS.
 // Перерегистрирует себя в очереди, пока прошивка не завершена.
+void ESP_AVRISP::abortFlash(const String &text, const char *stage) {
+    if (_flashState == FLASH_IDLE) { return; }
+    _flashError = true;
+    _flashErrorString = text;
+    _flashErrorStage = stage;
+    _flashErrorPercent = _percent;
+    if (!_isHexFormat) { binFileClose(_flashFile); }
+    _flashState = FLASH_DONE;
+    DEBUGLOGISP("abortFlash [%s]: %s\r\n", stage, text.c_str());
+}
+
 void flash_step_task_wrapper() {
-    core_state.busyRenew(PROG_BUSY_OWNER);
+    if (!core_state.busyRenew(PROG_BUSY_OWNER)
+        || !core_state.isModeOwner(PROG_BUSY_OWNER)) {
+        DEBUGLOGISP("flash step aborted: busy/mode lease lost\r\n");
+        avrprog.abortFlash("Programming aborted: mode/busy lease lost", "MODE_LOST");
+        avrprog.flashStep();
+        return;
+    }
     avrprog.flashStep();
     // пока прошивка не завершена (FLASH_IDLE) — остаёмся в очереди EERTOS
     if (avrprog.isFlashBusy()) {

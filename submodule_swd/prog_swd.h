@@ -95,6 +95,7 @@ public:
 
     void flashStep();
     void beginFlashStep();  // регистрация задачи в EERTOS
+    void abortFlash(const String &text, const char *stage);
     void updatePercent();   // вычисляет процент и выводит через DEBUGLOGSWD
     inline void addToFlashPosi(uint32_t size) { _flashPosi += size; }  // добавляет к счётчику записанных байт
     bool isFlashBusy() { return _flashState != FLASH_IDLE; }

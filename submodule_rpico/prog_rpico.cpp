@@ -84,8 +84,20 @@ void ESP_PROGRPICO::beginFlashStep() {
 	SetTask(rpico_flash_step_task_wrapper);
 }
 
+// Принудительное прерывание прошивки (например, при потере режима/аренды).
+void ESP_PROGRPICO::abortFlash(const String &text, const char *stage) {
+	if (!isFlashBusy()) { return; }
+	_fail(text, stage);
+}
+
 void rpico_flash_step_task_wrapper() {
-	core_state.busyRenew(PROG_BUSY_OWNER);
+	if (!core_state.busyRenew(PROG_BUSY_OWNER)
+	    || !core_state.isModeOwner(PROG_BUSY_OWNER)) {
+		DEBUGLOGRPICO("flash step aborted: busy/mode lease lost\r\n");
+		rpicoProg.abortFlash("Programming aborted: mode/busy lease lost", "MODE_LOST");
+		rpicoProg.flashStep();
+		return;
+	}
 	rpicoProg.flashStep();
 	if (rpicoProg.isFlashBusy()) {
 		SetTask(rpico_flash_step_task_wrapper);

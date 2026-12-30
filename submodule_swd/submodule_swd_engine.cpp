@@ -180,5 +180,5 @@ void Class_SubSwd::onFlashComplete() {
 
 		DEBUGLOGSWD("Programming end \r\n");
 	}
-	core_state.busyRelease(PROG_BUSY_OWNER);
+	_releaseProgBusy();
 }

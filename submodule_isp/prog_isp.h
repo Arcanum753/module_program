@@ -113,6 +113,7 @@ public:
     bool startFlash(uint32_t offset, String &path, uint32_t chipMemSize = 0, uint32_t pageSize = 128);
     void flashStep();
     void beginFlashStep();  // регистрация задачи в EERTOS
+    void abortFlash(const String &text, const char *stage);
     bool isFlashBusy() { return _flashState != FLASH_IDLE; }
     bool isFlashError() { return _flashError; }
     uint8_t getPercent() { return _percent; }

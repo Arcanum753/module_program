@@ -275,12 +275,28 @@ shared `spark-md5.js` — из `core_ota`.
 `web_FileUpload2Chip` использует тот же путь, поэтому ручной и автоматический запуск
 идентичны.
 
+## Режим ядра (`core_state`)
+
+- `startFlashByFilename()` после `_progBusyAcquire()` запрашивает
+  `requestMode(CORE_MODE_PROG, 80, "prog")`; отказ (занятость чужим владельцем) →
+  `busyRelease("prog")`, `_flashErrorText = core_state.modeErrorText()`, `ERR_BUSY`
+  (веб-обработчики отвечают `409` для `Busy`/`Mode busy`).
+- Хелпер `Class_ProgBase::_releaseProgBusy()` освобождает `releaseMode("prog")` +
+  `busyRelease("prog")`; используется при ошибке старта и во всех `onFlashComplete()`/
+  завершениях (ISP/SWD/RPICO). В шагах прошивки (`flash_step_task_wrapper`/`rpico_flash_step_task_wrapper`)
+  проверяются `busyRenew("prog")` и `isModeOwner("prog")`; при потере режима/аренды —
+  `abortFlash(..., "MODE_LOST")` и завершение с ошибкой (без зависания).
+- Терминал `prog show` / `prog status` дополнительно печатают
+  `Core mode: <mode> (safe: yes/no, idle: yes/no)`; команды остаются read-only
+  (не берут busy/режим, не опрашивают чип, не пишут на FS).
+
 ## Глобальный `busy`
 
 - Прошивка держит аренду `prog` (60 с): `startFlashByFilename()` получает её через
   `_progBusyAcquire()` (при `isBusyOwner("prog")` — продление, чтобы поддержать
   `busyTransfer("progclient", "prog")`), при неуспешном старте освобождает;
-  `flashStep` продлевает, `onFlashComplete()` всех трёх субмодулей освобождает.
+  `flashStep` продлевает, `onFlashComplete()` всех трёх субмодулей освобождает
+  (вместе с `releaseMode("prog")` через `_releaseProgBusy()`).
 - `/prog/flash`: при локальной занятости `isProgRunning()`/`isFlashBusy()` — `423 "busy"`,
   при глобальной чужой занятости — `409 Busy: <owner>`.
 - `/prog/uploadfile` берёт общую аренду `upload` на `index == 0`, продлевает на чанках,
@@ -534,10 +550,10 @@ LittleFS, сджойненные с filelist.
 
 | Подкоманда | Назначение |
 |---|---|
-| `prog show` | тип программатора, проект, чип, состояние (`idle`/`running N%`/`busy (owner)`), число файлов |
+| `prog show` | тип программатора, проект, чип, состояние (`idle`/`running N%`/`busy (owner)`), `Core mode: <mode> (safe, idle)`, число файлов |
 | `prog files` | таблица файлов: `NAME`, `TYPE`, `SIZE`, `UPLOADED`, `PROGRAMMED`, `STATUS` (`ok`/`error`/`-`) |
 | `prog files <name>` | подробности одного файла: имя, тип, размер, uploaded, programmed, status; для `error` — причина/этап/процент/время, для `ok` — время/скорость |
-| `prog status` | текущее состояние и итог последней прошивки (`Last: <file> <status> <date>`, при ошибке — `Last error`) |
+| `prog status` | текущее состояние, `Core mode: <mode> (safe, idle)` и итог последней прошивки (`Last: <file> <status> <date>`, при ошибке — `Last error`) |
 | `prog help` | справка |
 
 `prog status` выбирает последнюю запись по реальной дате `prog_date` (формат NTP
